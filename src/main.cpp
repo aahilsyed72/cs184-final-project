@@ -46,6 +46,7 @@ struct Options {
     std::string heatmap_out;          // if set, also write a step-count heatmap here
     double heat_lo = 0, heat_hi = 0;  // heatmap color range (0 = auto from data)
     std::string csv_out;              // if set, append a timing row to this CSV
+    std::string hits_out;             // optional per-ray data for disk accuracy comparisons
     TraceParams trace;
     DiskParams disk;
 };
@@ -63,6 +64,10 @@ static void usage() {
         "  --spp n             samples per pixel        (default 1; use 4 or 9 to antialias)\n"
         "  --sky S             stars | checker | path/to/equirect.(png|jpg|hdr)\n"
         "  --disk MODE         blackbody | stripes | none (default blackbody)\n"
+        "  --redshift          apply gravitational redshift to blackbody disk colors\n"
+        "  --doppler           include disk motion in blackbody color and brightness\n"
+        "  --disk-hit METHOD   linear | bisection (default linear)\n"
+        "  --hits file.csv     save per-ray hit data (requires --spp 1)\n"
         "  --exposure e        brightness multiplier    (default 1)\n"
         "  --step k            adaptive step factor, dλ = k*r (default 0.02)\n"
         "  --fixed dl          use a FIXED step dλ = dl instead of adaptive (e.g. 0.03)\n"
@@ -122,6 +127,18 @@ static Options parse_args(int argc, char** argv) {
                 std::exit(1);
             }
         }
+        else if (a == "--redshift") o.disk.redshift = true;
+        else if (a == "--doppler") o.disk.doppler = true;
+        else if (a == "--hits") o.hits_out = next();
+        else if (a == "--disk-hit") {
+            const std::string method = next();
+            if (method == "linear") o.disk.hit_method = DiskHitMethod::Linear;
+            else if (method == "bisection") o.disk.hit_method = DiskHitMethod::Bisection;
+            else {
+                std::fprintf(stderr, "--disk-hit expects linear or bisection\n");
+                std::exit(1);
+            }
+        }
         else if (a == "--exposure") o.exposure = std::atof(next());
         else if (a == "--step") o.trace.step_scale = std::atof(next());
         else if (a == "--rmax") o.trace.r_escape = std::atof(next());
@@ -149,6 +166,10 @@ static Options parse_args(int argc, char** argv) {
         o.pos = Vec3(0, -radius * std::sin(angle), radius * std::cos(angle));
         o.lookat = Vec3(0, 0, 0);
         o.up = Vec3(0, 0, 1);
+    }
+    if (!o.hits_out.empty() && o.spp != 1) {
+        std::fprintf(stderr, "--hits requires --spp 1 so each row describes one ray\n");
+        std::exit(1);
     }
     return o;
 }
@@ -236,16 +257,31 @@ int main(int argc, char** argv) {
     auto sample_sky = [&](const Vec3& d) { return use_checker ? checker_sky(d) : sky.sample(d); };
 
     Camera cam(opt);
+    // Every pixel uses the same camera, so calculate its radius just once.
+    const double camera_radius = length(cam.pos);
+    if (opt.disk.redshift && (!std::isfinite(camera_radius) || camera_radius <= 1.0)) {
+        std::fprintf(stderr, "--redshift needs a camera outside the horizon (radius > 1)\n");
+        return 1;
+    }
     cam.static_observer = !opt.flatcam;
     const int W = opt.width, H = opt.height;
     const int grid = std::max(1, (int)std::lround(std::sqrt((double)opt.spp)));
     const int spp = grid * grid;
     std::vector<Color> img(size_t(W) * H);
     std::vector<float> steps_px(size_t(W) * H);  // average RK4 steps per sample, per pixel
+    struct HitRecord {
+        int outcome = 0;  // 0 captured, 1 sky, 2 step limit, 3 disk
+        Vec3 position;
+        int steps = 0;
+        int extra_steps = 0;
+    };
+    std::vector<HitRecord> hit_records;
+    if (!opt.hits_out.empty()) hit_records.resize(size_t(W) * H);
 
     const DiskParams& disk = opt.disk;
     long n_captured = 0, n_escaped = 0, n_maxsteps = 0, n_disk = 0;
     long long total_steps = 0;
+    long long total_hit_steps = 0;
     auto t0 = std::chrono::steady_clock::now();
 
     // Rows are independent, so we parallelize over them. schedule(dynamic)
@@ -254,7 +290,7 @@ int main(int argc, char** argv) {
     // The counters are combined with an OpenMP reduction: each thread keeps a
     // private copy and they are summed at the end (no locks or atomics).
 #pragma omp parallel for schedule(dynamic, 1) \
-    reduction(+ : n_captured, n_escaped, n_maxsteps, n_disk, total_steps)
+    reduction(+ : n_captured, n_escaped, n_maxsteps, n_disk, total_steps, total_hit_steps)
     for (int py = 0; py < H; ++py) {
         for (int px = 0; px < W; ++px) {
             Color acc;
@@ -263,22 +299,33 @@ int main(int argc, char** argv) {
                 for (int sx = 0; sx < grid; ++sx) {
                     double fx = px + (sx + 0.5) / grid, fy = py + (sy + 0.5) / grid;
                     RayState s{cam.pos, cam.ray_dir(fx, fy, W, H)};
+                    const Vec3 angular_momentum = cross(s.x, s.v);
+                    const double h2 = dot(angular_momentum, angular_momentum);
                     RayState end;
                     bool disk_hit = false;
                     Vec3 hit_position;
+                    Vec3 hit_tangent;
                     int nsteps = 0;
+                    int hit_steps = 0;
                     RayResult res = trace_ray(
                         s, opt.trace,
                         [&](const RayState& prev, const RayState& cur) {
                             if (!disk.enabled) return false;
-                            disk_hit = intersect_disk(prev, cur, hit_position, disk);
+                            disk_hit = intersect_disk(prev, cur, hit_position, disk, &hit_tangent,
+                                                      ray_step_size(prev, opt.trace), h2, &hit_steps);
                             return disk_hit;  // Opaque disk: stop at the first valid hit.
                         }, &end,
                         &nsteps);
                     pixel_steps += nsteps;
+                    total_hit_steps += hit_steps;
+                    if (!hit_records.empty()) {
+                        const int outcome = disk_hit ? 3 : (res == RayResult::Captured ? 0 :
+                            (res == RayResult::Escaped ? 1 : 2));
+                        hit_records[size_t(py) * W + px] = {outcome, hit_position, nsteps, hit_steps};
+                    }
                     // Callback termination returns MaxSteps, so check the disk flag first.
                     if (disk_hit) {
-                        acc += shade_disk(hit_position, disk);
+                        acc += shade_disk(hit_position, disk, camera_radius, hit_tangent);
                         ++n_disk;
                     } else if (res == RayResult::Escaped) {
                         acc += sample_sky(normalize(end.v));
@@ -298,6 +345,20 @@ int main(int argc, char** argv) {
 
     // Timing covers only the ray-tracing loop: not sky generation/loading or PNG writing.
     double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    if (!opt.hits_out.empty()) {
+        std::FILE* f = std::fopen(opt.hits_out.c_str(), "w");
+        if (!f) {
+            std::fprintf(stderr, "cannot write hit data: %s\n", opt.hits_out.c_str());
+            return 1;
+        }
+        std::fprintf(f, "pixel,outcome,x,y,z,trace_steps,hit_steps\n");
+        for (size_t i = 0; i < hit_records.size(); ++i) {
+            const HitRecord& h = hit_records[i];
+            std::fprintf(f, "%zu,%d,%.17g,%.17g,%.17g,%d,%d\n", i, h.outcome,
+                         h.position.x, h.position.y, h.position.z, h.steps, h.extra_steps);
+        }
+        std::fclose(f);
+    }
 
     std::vector<unsigned char> out(size_t(W) * H * 3);
     for (size_t i = 0; i < img.size(); ++i) {
@@ -315,6 +376,9 @@ int main(int argc, char** argv) {
     long total = n_captured + n_escaped + n_maxsteps + n_disk;
     double steps_per_sec = total_steps / secs;
     double mean_steps = double(total_steps) / total;
+    std::printf("disk refinement: %lld extra RK4 steps, %.3f extra steps/ray, %.3f total force evaluations/ray\n",
+                total_hit_steps, double(total_hit_steps) / total,
+                4.0 * (total_steps + total_hit_steps) / total);
     float max_px_steps = *std::max_element(steps_px.begin(), steps_px.end());
 
     if (!opt.heatmap_out.empty()) {

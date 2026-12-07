@@ -130,3 +130,49 @@ NOTES.md              development log: what was built, problems hit, measurement
 - [x] Step-count heatmaps, timing CSV, adaptive vs fixed step comparison
 - [ ] Stage 2 — thin accretion disk (r = 3–15) with multiple plane crossings, blackbody color
 - [ ] Stage 3 — critical impact parameter check (vs 3√3/2 ≈ 2.598) across step sizes
+
+## Disk-hit accuracy
+
+Use `--disk-hit linear` (the default) or `--disk-hit bisection` to choose how
+we find disk crossings. Bisection tries shorter RK4 steps from the start of
+the crossing step, up to 24 times, until it gets close to z = 0. It also uses
+the refined tangent for Doppler shading. Crossings outside the ring still
+let the ray continue.
+
+```bash
+./build/blackhole --sky stars --disk blackbody --inclination 80 --disk-hit bisection --redshift --doppler --spp 4 -o renders/bisection_80.png
+```
+
+The comparison script below **creates renders** at 30 and 80 degrees, using
+one sample per pixel and one CPU thread. It needs the packages in
+`analysis/requirements.txt` and a built `build/blackhole` executable.
+
+```bash
+python3 analysis/compare_disk_hits.py
+```
+
+It compares linear and bisection at step scale 0.02 to a bisection reference
+at 0.001, then checks that reference against 0.0005. Three runs per case give
+median render times. Outputs go to `results/disk_hits/`:
+
+- `summary.csv`: mean/max hit-position error (in horizon-radius units),
+  outcome disagreements, step-limit counts, timing per ray, extra RK4 steps,
+  and total force evaluations per ray (four per RK4 step).
+- Render PNGs and absolute difference images amplified by 20, using the same
+  scale. Image errors use saved 8-bit sRGB images, not radiance.
+- Per-ray hit CSVs and timing logs. `--hits file.csv` requires `--spp 1`.
+
+Position errors only include rays that hit the disk in both versions. Check
+outcome disagreements separately, and make sure reference vs. tighter-reference
+errors are small before drawing conclusions. Large position differences can
+also mean a ray selected a different disk crossing. Refinement cannot fix errors
+already accumulated earlier along the ray, or crossings missed by the endpoint
+sign check. The original step heatmaps count tracing steps only; extra disk-hit
+RK4 work is reported separately in the terminal and hit CSVs.
+
+Run the small numerical check without rendering:
+
+```bash
+c++ -std=c++17 -Isrc tests/disk_hit_test.cpp -o /tmp/disk_hit_test
+/tmp/disk_hit_test
+```
