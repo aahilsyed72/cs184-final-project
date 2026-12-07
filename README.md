@@ -1,6 +1,6 @@
 # CS 184 Final Project — Schwarzschild Black Hole Renderer
 
-A CPU ray tracer for a non-spinning (Schwarzschild) black hole. Every pixel's ray is integrated as a
+A CPU (OpenMP) and GPU (Metal) ray tracer for a non-spinning (Schwarzschild) black hole. Every pixel's ray is integrated as a
 null geodesic with RK4, so the black hole's shadow, the Einstein ring, and the lensed sky all come out
 of the physics, not out of hand-placed effects.
 
@@ -109,6 +109,27 @@ Writes `results/timing.csv`, `results/accuracy.csv`, and `results/bench_summary.
 Both give the same image; adaptive needs ~10x fewer steps. See [NOTES.md](NOTES.md) for the full tables
 and analysis.
 
+## GPU (Metal, macOS)
+
+Add `--gpu MODE` to any command. It supports every option above (disk modes, `--redshift`,
+`--doppler`, `--disk-hit`, skies, `--spp`, `--inclination`) and writes the same outputs.
+
+```bash
+./build/blackhole --gpu mega --inclination 80 --redshift --doppler --spp 4 -o renders/gpu.png
+./build/blackhole --gpu lut  --repeat 10                 # median frame time of 10 runs
+scripts/bench_gpu.sh                                     # ~5 min: all modes + accuracy sweeps
+```
+
+| mode | what it does | 1280x720 frame (M3) |
+|---|---|---|
+| `mega` | one float thread per pixel, the direct port (use this) | 15 ms (67× CPU 8 threads) |
+| `df64` | emulated double (Apple GPUs have no FP64) | 383 ms |
+| `wave` | bounded passes + compaction of live rays (`--wave-budget N`) | 20 ms |
+| `lut` | precomputed deflection table, no per-pixel integration (`--lut-size N,M`) | 15 ms rebuilt, 3.6 ms reused |
+
+Results and analysis: [NOTES.md](NOTES.md) ("GPU port and GPU optimization") and
+`results/gpu/summary.md`.
+
 ## Layout
 
 ```
@@ -117,8 +138,11 @@ src/main.cpp          camera, command-line options, OpenMP render loop, PNG/CSV 
 src/sky.h             equirectangular sky, procedural starfield, checkerboard
 src/heatmap.h         step-count heatmap with legend (log-scale inferno, built-in bitmap font)
 src/colormap.h        inferno colormap table
-src/vec3.h            small double-precision vector type
-scripts/              benchmark + summary scripts
+src/vec3.h            small vector type (double, or float with -DBH_FLOAT=ON)
+src/disk.h            thin disk: hit tests (linear / bisection), blackbody, redshift, Doppler
+src/lut.h             deflection lookup table for --gpu lut (built on the CPU)
+src/gpu/              Metal backend: kernels.metal, host code (gpu_metal.mm), shared params
+scripts/              benchmark + summary scripts (bench.sh for CPU, bench_gpu.sh for GPU)
 renders/, results/    output images and benchmark data
 third_party/          stb_image, stb_image_write (public domain / MIT, by Sean Barrett)
 NOTES.md              development log: what was built, problems hit, measurements
@@ -128,8 +152,13 @@ NOTES.md              development log: what was built, problems hit, measurement
 
 - [x] Stage 1 — shadow, Einstein ring, lensed starfield / checkerboard
 - [x] Step-count heatmaps, timing CSV, adaptive vs fixed step comparison
-- [ ] Stage 2 — thin accretion disk (r = 3–15) with multiple plane crossings, blackbody color
-- [ ] Stage 3 — critical impact parameter check (vs 3√3/2 ≈ 2.598) across step sizes
+- [x] Stage 2 — thin accretion disk (r = 3–15) with multiple plane crossings, blackbody color
+- [x] Stage 3 — critical impact parameter check (vs 3√3/2 ≈ 2.598) across step sizes
+- [x] Integrator comparison (Euler, RK4, RK45, leapfrog), angular-momentum drift, float vs. double
+- [x] Gravitational redshift, Doppler beaming, bisection disk hits
+- [x] GPU port (Metal) and GPU optimizations: emulated double, wavefront compaction, deflection lookup table
+- [x] Final renders, flythrough video, final webpage
+- [ ] Presentation
 
 ## Disk-hit accuracy
 
