@@ -27,15 +27,15 @@ Branch: `gpu`
 ## Person 2 (Ronald Aung): Redshift, Doppler beaming, disk-hit accuracy
 Branch: `redshift`
 
-- [ ] Gravitational redshift: scale the disk's observed temperature by the redshift factor
+- [x] Gravitational redshift: scale the disk's observed temperature by the redshift factor
       for light leaving radius r and reaching the camera.
-- [ ] Doppler beaming: give the disk circular Keplerian orbital velocity, compute the Doppler
+- [x] Doppler beaming: give the disk circular Keplerian orbital velocity, compute the Doppler
       factor from the photon direction at the hit point, and shift the temperature and
       brightness (the approaching side gets brighter and bluer).
-- [ ] Add flags so each effect can be turned on or off separately (for example `--redshift`, `--doppler`).
-- [ ] Effect comparison renders at 30° and 80°: no effects, redshift only, Doppler only, both.
+- [x] Add flags so each effect can be turned on or off separately (for example `--redshift`, `--doppler`).
+- [x] Effect comparison renders at 30° and 80°: no effects, redshift only, Doppler only, both.
       Same camera for all of them so they line up side by side.
-- [ ] Linear interpolation vs. root finding for disk hits: add a root-finding mode (for example
+- [x] Linear interpolation vs. root finding for disk hits: add a root-finding mode (for example
       bisection or a few Newton steps on z = 0 between the two RK4 points). Compare hit-position
       error against a tight-step reference, the difference image, and the extra cost per ray.
 
@@ -54,7 +54,7 @@ Branch: `final`
 
 - [ ] Final renders at several viewing angles (for example 0°, 30°, 60°, 80°) with the star map,
       once Person 2's redshift and Doppler work is merged.
-- [ ] Flythrough video: script a camera path (orbit and/or fall toward the hole), render the
+- [x] Flythrough video: script a camera path (orbit and/or fall toward the hole), render the
       frames (use the GPU version once it works, or render at low res on the CPU before then),
       and stitch them with ffmpeg.
 - [ ] Final project webpage: build the final writeup from `index.html` and the NOTES sections
@@ -74,3 +74,13 @@ Branch: `final`
 - Person 4's final renders need Person 2's redshift/Doppler merged first.
 - Person 1's float vs. double comparison uses Person 3's image-error metric.
 - The flythrough is much faster once Person 1's GPU port works. Until then, render it at low res on the CPU.
+
+## Final assembly status
+
+- [x] CPU flythrough rendered and encoded (6 seconds, 960x540, 24 fps).
+- [x] Existing 30° and 80° disk renders included, with procedural stars.
+- [x] Final report assembled from the measurements in this checkout; milestone page archived.
+- [x] Suggested speaking order and asset list saved in `presentation/FINAL_PRESENTATION_PLAN.md`.
+- [ ] Add final GPU results and confirm all individual credits.
+- [ ] Collect the team slides and add final video/slides links.
+- [ ] Team review, recording, publishing, and final PDF submission.

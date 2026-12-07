@@ -592,3 +592,24 @@ Star map at 1280x720 (camera (-20,0,2), FOV 55, step 0.02): 0.0011% of pixels di
   (Person 1's measurements), not something this CPU test shows.
 - Caveat: the checker metric is coarse. Errors smaller than a checker square or a star don't
   show up, so this measures visible error, not numerical error.
+
+## Final flythrough and report assembly — Ronald Aung
+
+I added `scripts/render_flythrough.py` to move the camera around the hole while
+getting closer and lowering toward the disk. The camera goes from radius 32 to
+24 and from 55 to 80 degrees from vertical. It keeps looking at the origin.
+I eased the motion at the start and end so it doesn't suddenly start or stop.
+
+The clip is six seconds, 24 fps, and 960x540 with four samples per pixel. It uses
+procedural stars, blackbody shading, redshift, Doppler, and bisection disk hits.
+I rendered 144 frames on the CPU and joined them with ffmpeg. The MP4 passed a
+full decode check. This is a camera animation made from stationary-observer
+renders, not a physical simulation of someone falling into the hole.
+
+I also rebuilt `index.html` as the final report using the measurements already
+in the repo. The old page is saved as `milestone.html`. The final page includes
+the flythrough, the disk comparisons, integrator and precision results, problems
+we ran into, and references. The final team video/slides links, GPU results, and
+remaining individual credits still need to be added when the team sends them.
+`presentation/FINAL_PRESENTATION_PLAN.md` has a suggested speaking order and the
+assets to use. The team deck and recording still need everyone's contributions.

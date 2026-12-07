@@ -15,3 +15,8 @@ compile_commands.json
 # python
 __pycache__/
 .gstack/
+
+# Flythrough intermediate frames (keep the MP4 and camera path)
+renders/flythrough*/frames/
+renders/flythrough*/render.log
+renders/flythrough*/preview.png

@@ -176,3 +176,21 @@ Run the small numerical check without rendering:
 c++ -std=c++17 -Isrc tests/disk_hit_test.cpp -o /tmp/disk_hit_test
 /tmp/disk_hit_test
 ```
+
+### Camera flythrough
+
+Run `python3 scripts/render_flythrough.py` after building the renderer. This makes
+`renders/flythrough/flythrough.mp4`: a 6-second, 24 fps camera move at 960x540,
+with 4 samples per pixel, procedural stars, redshift, Doppler, and bisection disk hits.
+The camera moves around the hole while getting closer and lowering toward the disk.
+It always looks at the origin. This is a sequence of stationary-camera renders,
+not a simulation of a freely falling observer.
+
+The script also saves the camera positions and renderer log. To make another take,
+choose a new folder, for example:
+
+```bash
+python3 scripts/render_flythrough.py --output renders/flythrough_720p --res 1280x720
+```
+
+The individual frames are ignored by Git. Keep the MP4 for the website/video.
