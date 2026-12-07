@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Black Hole Renderer – Milestone</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+    <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+    <style>
+        body { font-family: 'Inter', sans-serif; line-height: 1.5; color: #111; background: #fff; margin: 0; }
+        h1 { text-align: center; }
+        h2 { margin-top: 2em; }
+        .container { margin: 0; padding: 60px 20%; }
+        @media (max-width: 800px) { .container { padding: 40px 6%; } }
+        .names, .links { text-align: center; }
+        figure { text-align: center; margin: 1.5em 0; }
+        figure img { max-width: 100%; }
+        figcaption { font-size: 0.9em; color: #444; margin-top: 0.4em; }
+        .row { display: flex; gap: 16px; justify-content: center; flex-wrap: wrap; }
+        .row figure { flex: 1 1 280px; margin: 0.5em 0; }
+        table { border-collapse: collapse; margin: 1em auto; }
+        th, td { border: 1px solid #ccc; padding: 6px 12px; text-align: center; }
+        th { background: #f3f3f3; }
+        /* Team TODO boxes: delete every .todo block before submitting */
+        .todo { background: #fff6d6; border-left: 4px solid #e0a800; padding: 10px 14px; margin: 1em 0; font-size: 0.93em; }
+        .todo b:first-child { color: #8a6500; }
+    </style>
+</head>
+<body>
+<div class="container">
+
+<h1>CS184 Fall 2026 Final Project Milestone: Black Hole Renderer</h1>
+<div class="names">Names: Aahil Syed, Ronald Aung, Ronald Ji, Allen Chen</div>
+<br>
+<div class="links">
+    <a href="https://aahilsyed72.github.io/cs184-final-project/">Webpage</a> | <a href="https://drive.google.com/file/d/1b85d8Fg88zlIGWR03-HdlA1NKadgshe2/view?usp=sharing">Slides</a> | <a href="https://youtu.be/s-53rEp43Ao">Video</a> | <a href="https://github.com/aahilsyed72/cs184-final-project">GitHub</a>
+</div>
+
+<h2>Summary</h2>
+<p>
+    We are building a renderer that traces light along curved paths around a non-spinning (Schwarzschild) black hole. So far we have a working C++ renderer that integrates each camera ray with RK4 and adaptive step sizes, and renders the black hole's shadow and the lensed star field behind it. We also benchmarked adaptive against fixed step sizes: adaptive stepping produces the same image with about 9.7&times; less work. Following feedback on our proposal, the rest of the project focuses on numerical methods and GPU optimization.
+</p>
+
+<h2>Accomplishments</h2>
+<ul>
+    <li><b>Curved ray tracing.</b> Each ray is integrated in 3D Cartesian coordinates using \( \ddot{\mathbf{x}} = -\tfrac{3}{2} h^2 \mathbf{x} / |\mathbf{x}|^5 \), where \( h = |\mathbf{x} \times \mathbf{v}| \) is conserved per ray and units are chosen so the Schwarzschild radius is 1. Rays stop when they fall inside the horizon (black), escape to large radius (sky lookup), or hit a step limit.</li>
+    <li><b>Adaptive step size.</b> The step is proportional to distance from the hole (\( 0.02\,r \)), so rays take small steps near the hole and large steps in empty space. A <code>--fixed</code> mode uses a constant step instead, so we can compare the two.</li>
+    <li><b>Sky.</b> Escaped rays sample an equirectangular star map by their final direction. A checkerboard sky makes the lensing distortion easy to see and check.</li>
+    <li><b>Measurement tools.</b> The renderer records the number of steps per pixel and writes a step-count heatmap (log scale), and logs render time and total steps to a CSV. A benchmark script runs every combination of resolution, step mode and thread count.</li>
+    <li><b>Accretion disk.</b> Added a thin disk from radius 3 to 15, with orange stripes for checking the shape and temperature-based colors for the final look. Rays keep going after plane crossings outside the disk and stop at the first valid disk hit. We also added a camera angle option and rendered both shading styles at 30&deg; and 80&deg;.</li>
+    <li><b>Parallelism.</b> Rendering is parallelized over pixels with OpenMP.</li>
+    <li><b>Integrator comparison.</b> A separate Python script solves the planar photon orbit \( u'' = -u + \tfrac{3}{2}u^2 \) (with \( u = 1/r \)) using Euler, fixed-step RK4 and adaptive Dormand&ndash;Prince RK45, all written by hand. It compares each against the exact deflection integral, measuring error against the number of function evaluations and finding the smallest impact parameter that escapes.</li>
+</ul>
+
+
+<h2>Preliminary Results</h2>
+
+<h3>Black hole shadow and lensing</h3>
+<div class="row">
+    <figure>
+        <img src="images/shadow_checker.png" alt="Black hole against a checkerboard sky">
+        <figcaption>Checkerboard sky: the grid bends into an Einstein ring around the shadow.</figcaption>
+    </figure>
+    <figure>
+        <img src="images/shadow_stars.png" alt="Black hole against a star map">
+        <figcaption>Star map sky: background stars are lensed around the shadow.</figcaption>
+    </figure>
+</div>
+
+<h3>Adaptive vs. fixed step size</h3>
+<p>
+    We compared adaptive steps (\( 0.02\,r \)) against a fixed step of 0.03, which matches the adaptive step at the photon sphere (\( r = 1.5 \)), so both handle the hardest region equally well. Both match a very fine-step reference image to within 0.001% of pixels. Times are the median of 3 runs on an Apple M3 laptop.
+</p>
+<table>
+    <tr><th>1280&times;720</th><th>1 thread</th><th>8 threads</th><th>Speedup</th><th>Steps / ray</th></tr>
+    <tr><td>Adaptive (0.02 r)</td><td>7.7 s</td><td>1.48 s</td><td>5.2&times;</td><td>230</td></tr>
+    <tr><td>Fixed (0.03)</td><td>70.4 s</td><td>15.2 s</td><td>4.6&times;</td><td>2224</td></tr>
+</table>
+<p>
+    Both modes run at about 30 million steps per second on one thread, so the entire 9.7&times; difference comes from the number of steps. The heatmaps show why: adaptive stepping concentrates its work in a thin ring at the edge of the shadow, where rays orbit near the photon sphere, while fixed stepping spends about 2,200 steps on every ray, including rays that pass far from the hole.
+</p>
+<div class="row">
+    <figure>
+        <img src="images/heatmap_adaptive.png" alt="Step-count heatmap, adaptive steps">
+        <figcaption>Steps per pixel, adaptive (log scale).</figcaption>
+    </figure>
+    <figure>
+        <img src="images/heatmap_fixed.png" alt="Step-count heatmap, fixed steps">
+        <figcaption>Steps per pixel, fixed 0.03 (same scale).</figcaption>
+    </figure>
+</div>
+<p>
+    Fixed steps are not hopeless at equal cost: a fixed step of 0.3 uses about as many steps as adaptive (223 per ray) and gets 0.012% of pixels wrong, compared to 0.001% for adaptive. Fixed steps break down once they get coarse. At a step of 1, the same size as the horizon radius, the shadow shrinks (4.82% of pixels captured instead of 5.375%) and 1.1% of pixels are wrong, likely because grazing rays step past the horizon test. Adaptive stepping is still correct at 74 steps per ray. One limitation is that our pixel-difference metric uses a coarse checkerboard, so it under-counts errors inside the thin photon ring. The integrator comparison below is the sharper accuracy test.
+</p>
+
+<h3>Parallel speedup</h3>
+<p>
+    OpenMP gives about 3.6&times; on 4 threads and 5.2&ndash;5.7&times; on 8. Scaling flattens past 4 threads because threads 5&ndash;8 run on the M3's slower efficiency cores.
+</p>
+
+<h3>Accretion disk</h3>
+<p>
+    After each ray step, we check whether it crossed the disk's plane and estimate the crossing point with a straight line between the two positions. If the point is between radii 3 and 15, we stop the ray and use the disk color; otherwise, it keeps going and can hit the disk on a later crossing. Stopping at a disk hit also exposed a step-count issue: the last step was being skipped in the count, so we fixed that.
+</p>
+<div class="row">
+    <figure>
+        <img src="renders/disk_stripes_30.png" alt="Orange striped accretion disk viewed at 30 degrees from the vertical axis">
+        <figcaption>Stripes at 30&deg;: looking down onto more of the disk's surface.</figcaption>
+    </figure>
+    <figure>
+        <img src="renders/disk_stripes_80.png" alt="Orange striped accretion disk viewed nearly edge-on at 80 degrees">
+        <figcaption>Stripes at 80&deg;: the far side appears bent above the shadow.</figcaption>
+    </figure>
+</div>
+<div class="row">
+    <figure>
+        <img src="renders/disk_blackbody_30.png" alt="Accretion disk with temperature-based shading at 30 degrees">
+        <figcaption>Blackbody colors at 30&deg;: a bright inner region fades into a dimmer outer disk.</figcaption>
+    </figure>
+    <figure>
+        <img src="renders/disk_blackbody_80.png" alt="Accretion disk with temperature-based shading at 80 degrees">
+        <figcaption>Blackbody colors at 80&deg;: the front crosses the shadow and the far side forms an arch.</figcaption>
+    </figure>
+</div>
+<p>
+    All four images are 1280&times;720. The temperature peaks at 6500 K just outside the inner edge, and we use an approximate temperature-to-RGB conversion with brightness scaled by relative temperature to the fourth power. These milestone images have redshift and Doppler turned off; the outer disk is cropped by the current camera framing.
+</p>
+
+<section id="final-disk-results">
+<h3>Final disk results — Ronald Aung</h3>
+<p>For the milestone, I added the disk intersections, stripes, temperature-based colors, and camera angle option. For the final part, I added redshift, Doppler beaming, and bisection for disk hits.</p>
+<p>Redshift changes the observed temperature by <code>sqrt((1 - 1/r_hit) / (1 - 1/r_camera))</code>. For Doppler, the disk moves in circular orbits with local speed <code>1 / sqrt(2 * (r - 1))</code>. I use the photon direction at the hit in the local frame and flip the backward-traced tangent to get the light's actual travel direction. The Doppler factor is <code>1 / (gamma * (1 - velocity · photon_direction))</code>. Both factors change the temperature used for color and brightness, so they aren't applied a second time to brightness.</p>
+<p>The flags <code>--redshift</code> and <code>--doppler</code> work separately. These comparisons use the same camera settings within each angle, 1280&times;720, four samples per pixel, and linear disk hits. Click an image to see it at full size.</p>
+<table>
+<caption>Disk effects at 30&deg; and 80&deg; from the vertical axis</caption>
+<tr><th>Effect</th><th>30&deg;</th><th>80&deg;</th></tr>
+<tr><th scope="row">Neither</th><td><a href="renders/no_effects_30.png"><img src="renders/no_effects_30.png" style="max-width:100%; height:auto" alt="Neither effects at 30 degrees"></a></td><td><a href="renders/no_effects_80.png"><img src="renders/no_effects_80.png" style="max-width:100%; height:auto" alt="Neither effects at 80 degrees"></a></td></tr>
+<tr><th scope="row">Redshift</th><td><a href="renders/redshift_30.png"><img src="renders/redshift_30.png" style="max-width:100%; height:auto" alt="Redshift effects at 30 degrees"></a></td><td><a href="renders/redshift_80.png"><img src="renders/redshift_80.png" style="max-width:100%; height:auto" alt="Redshift effects at 80 degrees"></a></td></tr>
+<tr><th scope="row">Doppler</th><td><a href="renders/doppler_30.png"><img src="renders/doppler_30.png" style="max-width:100%; height:auto" alt="Doppler effects at 30 degrees"></a></td><td><a href="renders/doppler_80.png"><img src="renders/doppler_80.png" style="max-width:100%; height:auto" alt="Doppler effects at 80 degrees"></a></td></tr>
+<tr><th scope="row">Both</th><td><a href="renders/both_30.png"><img src="renders/both_30.png" style="max-width:100%; height:auto" alt="Both effects at 30 degrees"></a></td><td><a href="renders/both_80.png"><img src="renders/both_80.png" style="max-width:100%; height:auto" alt="Both effects at 80 degrees"></a></td></tr>
+</table>
+<p>Redshift makes the disk dimmer and warmer. Doppler makes the left side brighter and the right side dimmer in these views. With both on, the bright patch shrinks compared to Doppler alone. The shape stays the same. Some of the brightest areas clip to white, which hides color differences.</p>
+<h4>Linear interpolation vs. bisection</h4>
+<p>Linear interpolation estimates the crossing on a straight segment between two ray positions. Bisection takes shorter RK4 steps from the previous state and keeps narrowing the interval around z = 0, up to 24 trials. This follows the curved path within the step and gives a refined position and tangent.</p>
+<p>I tested both at step scale 0.02 against bisection at 0.001, then checked that reference against 0.0005. The test uses 320&times;180, one sample per pixel, one CPU thread, a checker sky, and no shading effects. Times are medians of three tracing runs. Hit error is distance from the reference hit, in horizon-radius units.</p>
+<table>
+<tr><th>Angle</th><th>Method</th><th>Mean hit error</th><th>Render time</th></tr>
+<tr><td>30&deg;</td><td>linear</td><td>5.063e-05</td><td>0.1589 s</td></tr>
+<tr><td>30&deg;</td><td>bisection</td><td>1.584e-08</td><td>0.1828 s</td></tr>
+<tr><td>80&deg;</td><td>linear</td><td>2.788e-05</td><td>0.1601 s</td></tr>
+<tr><td>80&deg;</td><td>bisection</td><td>1.549e-07</td><td>0.1821 s</td></tr>
+</table>
+<p>Bisection cut the average error by about 3,200&times; at 30&deg; and 180&times; at 80&deg;, for 15.0% and 13.7% more time. It used about 24.07 and 20.59 extra RK4 steps per ray, counting all plane crossings. There were no outcome disagreements or step-limit rays. Halving the reference step changed mean hit positions by only 9.23e-11 and 2.42e-10.</p>
+<p>The bisection images matched the reference's saved 8-bit PNG colors, but that doesn't mean the paths were exact. Linear's image errors were already very small. At 80&deg;, the maximum position error stayed around 0.0022 and was slightly larger with bisection. Refining the last crossing doesn't fix errors from earlier steps. That was the main takeaway: a much smaller position error doesn't always make a visible difference.</p>
+<p><a href="results/disk_hits/summary.csv">Full measurements</a> &middot; Difference images (absolute RGB difference, amplified 20&times;):
+<a href="results/disk_hits/30_linear_difference_20x.png">30&deg; linear</a>,
+<a href="results/disk_hits/30_bisection_difference_20x.png">30&deg; bisection</a>,
+<a href="results/disk_hits/80_linear_difference_20x.png">80&deg; linear</a>,
+<a href="results/disk_hits/80_bisection_difference_20x.png">80&deg; bisection</a>.</p>
+<p>The disk is still infinitely thin, the RGB shading is approximate, and large steps can miss crossings that don't show up as a sign change. The numerical checks cover disk crossings and the shift factors; the full comparison measures the accuracy and cost on these two views.</p>
+</section>
+
+<h3>Integrator accuracy</h3>
+<p>
+    To test the integrators in isolation, we solve the photon orbit in its plane, \( u'' = -u + \tfrac{3}{2}u^2 \) with \( u = 1/r \) and \( r_s = 1 \), starting from \( u = 0,\ u' = 1/b \). We compare the deflection angle against the exact integral \( 2\int_0^{u_0} du/\sqrt{1/b^2 - u^2 + u^3} - \pi \), which we cross-checked against scipy's DOP853 to \( 10^{-12} \) or better. Every evaluation of the right-hand side is counted, including rejected adaptive steps.
+</p>
+<figure>
+    <img src="images/integrator_error.png" alt="Log-log plots of deflection error against function evaluations for Euler, RK4 and RK45 at six impact parameters">
+    <figcaption>Deflection error vs. cost for six impact parameters, from far away (b = 20) to just above critical (b = 2.6). An &times; marks a ray the method wrongly captured.</figcaption>
+</figure>
+<table>
+    <tr><th>Method</th><th>Setting</th><th>Smallest escaping \( b \)</th><th>Error</th></tr>
+    <tr><td>Euler</td><td>\( h = 0.1 \)</td><td>2.67852</td><td>+8.0&times;10<sup>&minus;2</sup></td></tr>
+    <tr><td>Euler</td><td>\( h = 0.01 \)</td><td>2.60580</td><td>+7.7&times;10<sup>&minus;3</sup></td></tr>
+    <tr><td>Euler</td><td>\( h = 0.001 \)</td><td>2.59885</td><td>+7.7&times;10<sup>&minus;4</sup></td></tr>
+    <tr><td>RK4</td><td>\( h = 0.5 \)</td><td>2.59753</td><td>&minus;5.5&times;10<sup>&minus;4</sup></td></tr>
+    <tr><td>RK4</td><td>\( h = 0.1 \)</td><td>2.5980756</td><td>&minus;6.4&times;10<sup>&minus;7</sup></td></tr>
+    <tr><td>RK4</td><td>\( h = 0.01 \)</td><td>2.5980762113</td><td>&minus;4.3&times;10<sup>&minus;11</sup></td></tr>
+    <tr><td>RK45</td><td>tol 10<sup>&minus;3</sup></td><td>2.59804</td><td>&minus;3.5&times;10<sup>&minus;5</sup></td></tr>
+    <tr><td>RK45</td><td>tol 10<sup>&minus;6</sup></td><td>2.598073</td><td>&minus;3.2&times;10<sup>&minus;6</sup></td></tr>
+    <tr><td>RK45</td><td>tol 10<sup>&minus;9</sup></td><td>2.598076210</td><td>&minus;1.5&times;10<sup>&minus;9</sup></td></tr>
+</table>
+<p style="text-align:center; font-size:0.9em; color:#444;">Exact: \( 3\sqrt{3}/2 = 2.5980762114 \). Found by bisection to about \( 2\times10^{-11} \).</p>
+<p>
+    Euler and RK4 converge at their expected orders (fitted slopes of about &minus;1 and &minus;4), and RK45 falls off even faster. For a target error of \( 10^{-6} \), RK45 needs 1.7&times; fewer evaluations than RK4 far from the hole and 3.1&times; fewer at \( b = 2.6 \), because it only takes small steps near the photon sphere. Euler would need around \( 10^8 \) evaluations to reach that accuracy. Euler also adds energy to the orbit, so it captures rays that should escape: its shadow comes out too large (\( b_c \) off by 0.08 at \( h = 0.1 \), about 4 pixels in our renders), while RK4 and RK45 put the shadow edge well within a pixel at any reasonable step.
+</p>
+
+<h2>Progress Relative to Our Plan</h2>
+<p>
+    Week 1 is complete: the renderer traces curved rays and renders the shadow against a star background. The disk part of Week 2 is also done, with striped and temperature-based shading and renders at 30&deg; and 80&deg;. For the final disk work, we added redshift, Doppler beaming, and a measured comparison of linear and bisection disk hits. We went beyond the plan on measurement, adding step-count heatmaps, timing, and a fixed vs. adaptive comparison, because the proposal feedback asked for deeper evaluation of the numerical methods. The first part of the Week 3 numerical-methods work is also finished: Euler, RK4 and adaptive RK45 are compared against the exact deflection angle, both for error against cost and for where each method places the shadow's edge. Leapfrog and drift in the conserved angular momentum are still to come. The GPU port, originally planned for Week 2, has not started yet; it has moved to Week 3 in the updated plan below.
+</p>
+
+<h2>Updated Work Plan</h2>
+<p>
+    Our proposal feedback noted that the core equations are well known and asked us to focus on numerical methods and GPU optimization. The rest of the project centers on careful comparison and measurement:
+</p>
+<ul>
+    <li><b>Week 3: Numerical methods and disk shading.</b> Compare Euler, RK4, adaptive RK45 and leapfrog integrators against the exact deflection angle, measuring error vs. cost, drift in conserved angular momentum, and image error against a high-accuracy reference render. The disk work is now complete: linear vs. bisection hit comparisons, gravitational redshift, and Doppler beaming are shown above.</li>
+    <li><b>Week 3: GPU port.</b> Port the integrator to a GPU shader and measure frame time against the CPU version.</li>
+    <li><b>Week 4: GPU optimization.</b> Add one optimization at a time and time each: float vs. double precision, adaptive steps, a precomputed deflection lookup table (possible because a non-spinning black hole is spherically symmetric), and reducing uneven work between pixels, which our heatmaps show is concentrated near the photon ring. Report a speedup table and a frame-time vs. accuracy plot.</li>
+    <li><b>Week 4: Final results.</b> Final renders at several viewing angles, a flythrough video, and the presentation.</li>
+</ul>
+
+</div>
+</body>
+</html>
