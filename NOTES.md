@@ -593,7 +593,7 @@ Star map at 1280x720 (camera (-20,0,2), FOV 55, step 0.02): 0.0011% of pixels di
 - Caveat: the checker metric is coarse. Errors smaller than a checker square or a star don't
   show up, so this measures visible error, not numerical error.
 
-## Final flythrough and report assembly — Ronald Aung
+## Final flythrough and report assembly — Allen Chen
 
 I added `scripts/render_flythrough.py` to move the camera around the hole while
 getting closer and lowering toward the disk. The camera goes from radius 32 to
@@ -613,3 +613,27 @@ we ran into, and references. The final team video/slides links, GPU results, and
 remaining individual credits still need to be added when the team sends them.
 `presentation/FINAL_PRESENTATION_PLAN.md` has a suggested speaking order and the
 assets to use. The team deck and recording still need everyone's contributions.
+#### Why: truncation vs. round-off (the U-curve)
+
+`analysis/float_ucurve.py` measures the numerical error directly. It traces one ray with RK4,
+with all of u and w in float32 or in float64, across step sizes from 1 to 1e-5, and compares
+the deflection to the exact value.
+
+![Float vs. double U-curve](images/float_ucurve.png)
+
+- **Big steps:** float and double are identical. The error is the method's own truncation
+  error, and the precision doesn't matter.
+- **Small steps:** double keeps improving down to about 1e-14, but float levels off at about
+  1e-6 (b = 3) to 2e-5 (b = 2.65, closer to the photon sphere). Then it gets *worse* as the
+  step shrinks, ending about 1,000× worse than its best at h = 1e-5. Each step adds a little
+  float32 round-off (7 significant digits), and more steps add more of it.
+- **The renderer's step (about 0.02 in angle, the gray band) sits right at the start of
+  float's trough.** It's small enough that truncation error is gone, and large enough that
+  round-off hasn't piled up yet. That's why the float build only changed 2 pixels.
+- In pixel terms: at the renderer's distance, one pixel is about 0.001 rad, and float's
+  error there is about 1e-6 to 1e-5 rad, so it's 100× or more below a pixel even near the
+  photon ring.
+- Single low points on the float curve (like h ≈ 1.8e-3 at b = 3) are lucky cancellations,
+  so the typical trough value is reported instead (median over 0.001 ≤ h ≤ 0.03).
+- Takeaway for the GPU port: use float, and **don't** shrink the step to compensate. With
+  float, smaller steps make things worse.

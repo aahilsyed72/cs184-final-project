@@ -52,3 +52,97 @@
 <li>NASA's Deep Star Maps. Source of the loaded sky used in the shadow/precision experiments. The disk comparisons and flythrough here use procedural stars.</li></ul></section>
 <footer><p><a href="NOTES.md">Development notes</a> contain the detailed experiments. <a href="README.md">Build and render instructions</a>.</p><p>Earlier material: <a href="https://drive.google.com/file/d/1b85d8Fg88zlIGWR03-HdlA1NKadgshe2/view?usp=sharing">milestone slides</a> and <a href="https://youtu.be/s-53rEp43Ao">milestone video</a>. These are not the final submission links.</p></footer>
 </main></body></html>
+
+<h3>Integrator accuracy</h3>
+<p>
+    To test the integrators in isolation, we solve the photon orbit in its plane, \( u'' = -u + \tfrac{3}{2}u^2 \) with \( u = 1/r \) and \( r_s = 1 \), starting from \( u = 0,\ u' = 1/b \). We compare the deflection angle against the exact integral \( 2\int_0^{u_0} du/\sqrt{1/b^2 - u^2 + u^3} - \pi \), which we cross-checked against scipy's DOP853 to \( 10^{-12} \) or better. Every evaluation of the right-hand side is counted, including rejected adaptive steps.
+</p>
+<figure>
+    <img src="images/integrator_error.png" alt="Log-log plots of deflection error against function evaluations for Euler, leapfrog, RK4 and RK45 at six impact parameters">
+    <figcaption>Deflection error vs. cost for six impact parameters, from far away (b = 20) to just above critical (b = 2.6). An &times; marks a ray the method wrongly captured. Leapfrog was added for the final.</figcaption>
+</figure>
+<table>
+    <tr><th>Method</th><th>Setting</th><th>Smallest escaping \( b \)</th><th>Error</th></tr>
+    <tr><td>Euler</td><td>\( h = 0.1 \)</td><td>2.67852</td><td>+8.0&times;10<sup>&minus;2</sup></td></tr>
+    <tr><td>Euler</td><td>\( h = 0.01 \)</td><td>2.60580</td><td>+7.7&times;10<sup>&minus;3</sup></td></tr>
+    <tr><td>Euler</td><td>\( h = 0.001 \)</td><td>2.59885</td><td>+7.7&times;10<sup>&minus;4</sup></td></tr>
+    <tr><td>Leapfrog</td><td>\( h = 0.1 \)</td><td>2.60024</td><td>+2.2&times;10<sup>&minus;3</sup></td></tr>
+    <tr><td>Leapfrog</td><td>\( h = 0.01 \)</td><td>2.598098</td><td>+2.2&times;10<sup>&minus;5</sup></td></tr>
+    <tr><td>Leapfrog</td><td>\( h = 0.001 \)</td><td>2.59807643</td><td>+2.2&times;10<sup>&minus;7</sup></td></tr>
+    <tr><td>RK4</td><td>\( h = 0.5 \)</td><td>2.59753</td><td>&minus;5.5&times;10<sup>&minus;4</sup></td></tr>
+    <tr><td>RK4</td><td>\( h = 0.1 \)</td><td>2.5980756</td><td>&minus;6.4&times;10<sup>&minus;7</sup></td></tr>
+    <tr><td>RK4</td><td>\( h = 0.01 \)</td><td>2.5980762113</td><td>&minus;4.3&times;10<sup>&minus;11</sup></td></tr>
+    <tr><td>RK45</td><td>tol 10<sup>&minus;3</sup></td><td>2.59804</td><td>&minus;3.5&times;10<sup>&minus;5</sup></td></tr>
+    <tr><td>RK45</td><td>tol 10<sup>&minus;6</sup></td><td>2.598073</td><td>&minus;3.2&times;10<sup>&minus;6</sup></td></tr>
+    <tr><td>RK45</td><td>tol 10<sup>&minus;9</sup></td><td>2.598076210</td><td>&minus;1.5&times;10<sup>&minus;9</sup></td></tr>
+</table>
+<p style="text-align:center; font-size:0.9em; color:#444;">Exact: \( 3\sqrt{3}/2 = 2.5980762114 \). Found by bisection to about \( 2\times10^{-11} \).</p>
+<p>
+    Euler and RK4 converge at their expected orders (fitted slopes of about &minus;1 and &minus;4), and RK45 falls off even faster. For a target error of \( 10^{-6} \), RK45 needs 1.7&times; fewer evaluations than RK4 far from the hole and 3.1&times; fewer at \( b = 2.6 \), because it only takes small steps near the photon sphere. Euler would need around \( 10^8 \) evaluations to reach that accuracy. Euler also adds energy to the orbit, so it captures rays that should escape: its shadow comes out too large (\( b_c \) off by 0.08 at \( h = 0.1 \), about 4 pixels in our renders), while RK4 and RK45 put the shadow edge well within a pixel at any reasonable step.
+</p>
+
+<section id="final-integrator-results">
+<h3>Final integrator results — Ronald Ji</h3>
+<p>For the milestone, I compared Euler, RK4 and adaptive RK45 on the photon orbit equation above. For the final part, I added a leapfrog integrator, measured drift in the orbit's conserved quantity, measured image error against render time, and built a single-precision version of the renderer to test float vs. double for the GPU port.</p>
+
+<h4>Leapfrog</h4>
+<p>Leapfrog updates the direction by half a step, moves a full step with the new direction, then finishes the direction update at the new position. It is 2nd order: in the table above, its error in the shadow edge drops exactly 100&times; for every 10&times; smaller step. It lands between Euler and RK4 on the error-vs-cost plot. Like Euler it makes the shadow slightly too big, but 37&times; less so at \( h = 0.1 \).</p>
+
+<h4>Drift in the conserved quantity</h4>
+<p>Along a true ray, \( E = u'^2 + u^2 - u^3 \) never changes (it equals \( 1/b^2 \)). It's the "energy" of this equation. I ran each method on a \( b = 3 \) ray with the same step (\( h = 0.05 \); RK45 at tolerance \( 10^{-6} \)) and recorded the relative error in \( E \) every step: once for a real ray until it escapes, and once continuing the equation for 600 rad as a long-run test. Past the exit that continuation isn't physical, but it is a clean test of each integrator.</p>
+<figure>
+    <img src="images/integrator_drift.png" alt="Relative drift in the conserved quantity E against number of steps for Euler, leapfrog, RK4 and RK45">
+    <figcaption>Euler gains energy until the orbit tips over the photon sphere and falls in after 271 steps. Leapfrog's error oscillates but stays bounded. RK4's is much smaller but grows steadily.</figcaption>
+</figure>
+<p>Leapfrog's error is about the same after 12,000 steps as after 100, because it is symplectic. RK4's error is far smaller at this step but grows roughly linearly, and would only reach leapfrog's level after about 1.7 million steps. Our rays take a few hundred steps, so RK4 is the right choice for rendering. Leapfrog would matter for long simulations, not for our images.</p>
+
+<h4>Image error vs. render time</h4>
+<p>Using the milestone accuracy renders (640&times;360, 8 threads), I compared each step setting against the adaptive-0.002 reference, both as the percentage of pixels that differ and as RMSE.</p>
+<figure>
+    <img src="images/image_error.png" alt="Image error against render time for adaptive and fixed step sizes">
+    <figcaption>Adaptive steps reach the same image error as fixed steps about 6&times; sooner. Fixed 0.03 matches the reference exactly and is drawn at the bottom edge, since zero can't be shown on a log axis.</figcaption>
+</figure>
+<p>Adaptive 0.05 has the same error as fixed 0.1 (0.001% of pixels, RMSE 0.46 out of 255) in 0.17 s instead of 1.0 s. Our default, adaptive 0.02, is only 2 pixels off the reference. Coarse fixed steps break the image: at a fixed step of 1, 1.1% of pixels are wrong.</p>
+
+<h4>Float vs. double</h4>
+<p>GPUs are much faster with 32-bit floats, so I added a <code>Real</code> type to the renderer that is <code>double</code> by default and <code>float</code> when built with <code>-DBH_FLOAT=ON</code>. It covers the vector type and the RK4 stepping. The double build still reproduces the milestone render exactly. Then I rendered the same scenes with both builds.</p>
+<table>
+<caption>Pixels that differ by more than 2.5/255 (640&times;360 checker sky; reference: double, adaptive 0.002)</caption>
+<tr><th>Step setting</th><th>Float vs. double</th><th>Float vs. reference</th></tr>
+<tr><td>adaptive 0.02 (default)</td><td>0.001% (2 pixels)</td><td>0.002%</td></tr>
+<tr><td>adaptive 0.005</td><td>0.002%</td><td>0.002%</td></tr>
+<tr><td>adaptive 0.002</td><td>0.005%</td><td>0.005%</td></tr>
+<tr><td>fixed 0.03</td><td>0.004%</td><td>0.004%</td></tr>
+</table>
+<figure>
+    <img src="images/precision_diff.png" alt="Double and float renders side by side, with the two differing pixels circled">
+    <figcaption>At the default step, float changes 2 of 230,400 pixels, both at the edge of the photon ring. On the 1280&times;720 star map, about 10 of 921,600 pixels change, by at most 13/255.</figcaption>
+</figure>
+<p>The pixel test only shows visible error, so I also measured the numerical error directly. I traced one ray with RK4 in float and in double across step sizes from 1 to \( 10^{-5} \) and compared the bend with the exact value.</p>
+<figure>
+    <img src="images/float_ucurve.png" alt="Deflection error against step size for float and double, showing a U-shaped curve for float">
+    <figcaption>With big steps, the method's own error dominates and both types match. With small steps, double keeps improving to about \( 10^{-14} \), but float levels off near \( 10^{-6} \) and then gets worse as its rounding errors pile up. The gray band is roughly the renderer's step.</figcaption>
+</figure>
+<p>The renderer's step sits at the start of float's flat bottom: small enough that the method's error is gone, and large enough that rounding hasn't piled up. Float's error there, about \( 10^{-6} \) to \( 10^{-5} \) rad, is 100&times; or more below the roughly \( 10^{-3} \) rad a pixel covers. So float is safe for the GPU port, as long as the step isn't shrunk to compensate: with float, smaller steps make things worse.</p>
+<p>Limits: the pixel metric uses a checker sky, so it misses errors smaller than a square. The U-curve isolates one ray in the 2D equation, not the 3D renderer. The CPU timings barely change with float; the speedup comes from GPUs.</p>
+</section>
+
+<h2>Progress Relative to Our Plan</h2>
+<p>
+    Week 1 is complete: the renderer traces curved rays and renders the shadow against a star background. The disk part of Week 2 is also done, with striped and temperature-based shading and renders at 30&deg; and 80&deg;. For the final disk work, we added redshift, Doppler beaming, and a measured comparison of linear and bisection disk hits. We went beyond the plan on measurement, adding step-count heatmaps, timing, and a fixed vs. adaptive comparison, because the proposal feedback asked for deeper evaluation of the numerical methods. The Week 3 numerical-methods work is finished: Euler, leapfrog, RK4 and adaptive RK45 are compared against the exact deflection angle for error against cost, for where each method places the shadow's edge, and for drift in the orbit's conserved quantity. Image error against render time and float vs. double precision for the GPU port are measured as well. The GPU port, originally planned for Week 2, has not started yet; it has moved to Week 3 in the updated plan below.
+</p>
+
+<h2>Updated Work Plan</h2>
+<p>
+    Our proposal feedback noted that the core equations are well known and asked us to focus on numerical methods and GPU optimization. The rest of the project centers on careful comparison and measurement:
+</p>
+<ul>
+    <li><b>Week 3: Numerical methods and disk shading.</b> Compare Euler, RK4, adaptive RK45 and leapfrog integrators against the exact deflection angle, measuring error vs. cost, drift in conserved angular momentum, and image error against a high-accuracy reference render. The disk work is now complete: linear vs. bisection hit comparisons, gravitational redshift, and Doppler beaming are shown above.</li>
+    <li><b>Week 3: GPU port.</b> Port the integrator to a GPU shader and measure frame time against the CPU version.</li>
+    <li><b>Week 4: GPU optimization.</b> Add one optimization at a time and time each: float vs. double precision, adaptive steps, a precomputed deflection lookup table (possible because a non-spinning black hole is spherically symmetric), and reducing uneven work between pixels, which our heatmaps show is concentrated near the photon ring. Report a speedup table and a frame-time vs. accuracy plot.</li>
+    <li><b>Week 4: Final results.</b> Final renders at several viewing angles, a flythrough video, and the presentation.</li>
+</ul>
+
+</div>
+</body>
+</html>
