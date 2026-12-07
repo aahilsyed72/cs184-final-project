@@ -77,12 +77,12 @@ static void usage() {
 }
 
 static Vec3 parse_vec(const char* s) {
-    Vec3 v;
-    if (std::sscanf(s, "%lf,%lf,%lf", &v.x, &v.y, &v.z) != 3) {
+    double x, y, z;
+    if (std::sscanf(s, "%lf,%lf,%lf", &x, &y, &z) != 3) {
         std::fprintf(stderr, "bad vector '%s' (expected x,y,z)\n", s);
         std::exit(1);
     }
-    return v;
+    return Vec3(Real(x), Real(y), Real(z));
 }
 
 static Options parse_args(int argc, char** argv) {

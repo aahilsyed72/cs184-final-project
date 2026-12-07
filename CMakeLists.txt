@@ -18,3 +18,10 @@ add_executable(blackhole src/main.cpp)
 target_include_directories(blackhole PRIVATE src third_party)
 target_link_libraries(blackhole PRIVATE OpenMP::OpenMP_CXX)
 target_compile_options(blackhole PRIVATE -O3 -Wall -Wextra)
+
+# Single-precision ray math, for measuring float vs. double image error:
+#   cmake -S . -B build-float -DBH_FLOAT=ON
+option(BH_FLOAT "Trace rays in float instead of double" OFF)
+if(BH_FLOAT)
+  target_compile_definitions(blackhole PRIVATE BH_FLOAT)
+endif()

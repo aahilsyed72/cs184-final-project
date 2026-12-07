@@ -33,22 +33,22 @@ struct RayState {
 };
 
 // Acceleration from the geodesic equation above. h2 = h² is constant along a ray.
-inline Vec3 geodesic_accel(const Vec3& x, double h2) {
-    double r2 = dot(x, x);
-    double r5 = r2 * r2 * std::sqrt(r2);
-    return x * (-1.5 * h2 / r5);
+inline Vec3 geodesic_accel(const Vec3& x, Real h2) {
+    Real r2 = dot(x, x);
+    Real r5 = r2 * r2 * std::sqrt(r2);
+    return x * (Real(-1.5) * h2 / r5);
 }
 
 // One classic RK4 step for the 2nd-order system, written as the 1st-order
 // system x' = v, v' = a(x).
-inline void rk4_step(RayState& s, double h2, double dl) {
+inline void rk4_step(RayState& s, Real h2, Real dl) {
     const Vec3 &x = s.x, &v = s.v;
     Vec3 k1x = v;                       Vec3 k1v = geodesic_accel(x, h2);
-    Vec3 k2x = v + k1v * (0.5 * dl);    Vec3 k2v = geodesic_accel(x + k1x * (0.5 * dl), h2);
-    Vec3 k3x = v + k2v * (0.5 * dl);    Vec3 k3v = geodesic_accel(x + k2x * (0.5 * dl), h2);
+    Vec3 k2x = v + k1v * (Real(0.5) * dl);    Vec3 k2v = geodesic_accel(x + k1x * (Real(0.5) * dl), h2);
+    Vec3 k3x = v + k2v * (Real(0.5) * dl);    Vec3 k3v = geodesic_accel(x + k2x * (Real(0.5) * dl), h2);
     Vec3 k4x = v + k3v * dl;            Vec3 k4v = geodesic_accel(x + k3x * dl, h2);
-    s.x += (k1x + 2.0 * k2x + 2.0 * k3x + k4x) * (dl / 6.0);
-    s.v += (k1v + 2.0 * k2v + 2.0 * k3v + k4v) * (dl / 6.0);
+    s.x += (k1x + Real(2) * k2x + Real(2) * k3x + k4x) * (dl / Real(6));
+    s.v += (k1v + Real(2) * k2v + Real(2) * k3v + k4v) * (dl / Real(6));
 }
 
 // Integrate one ray until it falls in, escapes, or runs out of steps.
@@ -61,15 +61,15 @@ inline void rk4_step(RayState& s, double h2, double dl) {
 template <class OnStep>
 RayResult trace_ray(RayState s, const TraceParams& p, OnStep&& on_step,
                     RayState* final_state = nullptr, int* steps_taken = nullptr) {
-    const double h2 = dot(cross(s.x, s.v), cross(s.x, s.v));  // conserved
+    const Real h2 = dot(cross(s.x, s.v), cross(s.x, s.v));  // conserved
     RayResult result = RayResult::MaxSteps;
     int i = 0;
     for (; i < p.max_steps; ++i) {
-        double r = length(s.x);
+        Real r = length(s.x);
         if (r < p.r_horizon) { result = RayResult::Captured; break; }
         if (r > p.r_escape && dot(s.x, s.v) > 0) { result = RayResult::Escaped; break; }
 
-        double dl = p.adaptive ? std::clamp(p.step_scale * r, p.dl_min, p.dl_max) : p.fixed_dl;
+        Real dl = Real(p.adaptive ? std::clamp(p.step_scale * r, p.dl_min, p.dl_max) : p.fixed_dl);
         RayState prev = s;
         rk4_step(s, h2, dl);
         if (on_step(prev, s)) {
