@@ -74,6 +74,22 @@ def rk4_step(f, u, w, h):
             w + h / 6.0 * (b1 + 2 * b2 + 2 * b3 + b4))
 
 
+def leapfrog_step(f, u, w, h):
+    rate, pull = f(u , w)
+    w_half = w + h * pull / 2
+    u_step = u + h * w_half
+    rate_step, pull_step = f(u_step, w_half)
+    w_full = w_half + h * pull_step/2
+    return u_step, w_full
+
+
+
+
+def energy(u, w):
+    return w **2 + u**2 - u ** 3
+
+    
+
 # Dormand-Prince 5(4) coefficients.
 DP_A = [
     [],
@@ -175,6 +191,8 @@ def trace(method, b, setting):
         return trace_fixed(euler_step, b, setting)
     if method == "RK4":
         return trace_fixed(rk4_step, b, setting)
+    if method == "Leapfrog":
+        return trace_fixed(leapfrog_step, b, setting)
     if method == "RK45":
         return trace_rk45(b, setting)
     raise ValueError(method)
@@ -240,10 +258,12 @@ def deflection_scipy(b):
 B_VALUES = [20.0, 6.0, 3.5, 2.8, 2.65, 2.6]
 SWEEPS = {
     "Euler": np.logspace(-1.0, -4.5, 8),   # step size h
+    "Leapfrog": np.logspace(-1.0, -4.0, 9),  # step size h
     "RK4": np.logspace(-0.3, -2.7, 9),     # step size h
     "RK45": np.logspace(-3.0, -13.0, 11),  # tolerance
 }
-COLORS = {"Euler": "#d1495b", "RK4": "#2e86ab", "RK45": "#3c9d5d"}
+COLORS = {"Euler": "#d1495b", "Leapfrog": "#9b59b6", "RK4": "#2e86ab",
+          "RK45": "#3c9d5d"}
 
 
 def convergence_study():
@@ -300,6 +320,7 @@ def plot_convergence(rows, truth):
 
 CRIT_SETTINGS = {
     "Euler": [0.1, 0.01, 0.001],
+    "Leapfrog": [0.1, 0.01, 0.001],
     "RK4": [0.5, 0.1, 0.01],
     "RK45": [1e-3, 1e-6, 1e-9],
 }
@@ -348,6 +369,88 @@ def write_outputs(conv_rows, crit_rows):
         fh.write("\n".join(lines) + "\n")
 
 
+# ---------------------------------------------------------------------------
+# Drift in the conserved quantity E = w^2 + u^2 - u^3 (exactly 1/b^2 for a
+# true ray). Each method is run with the same fixed step (RK45 with a
+# tolerance), and the relative error |E - E0| / E0 is recorded every step.
+# ---------------------------------------------------------------------------
+
+DRIFT_B = 3.0          # strongly bent, but every method still lets it escape
+DRIFT_H = 0.05         # step for the fixed-step methods
+DRIFT_TOL = 1e-6       # RK45 tolerance
+DRIFT_LONG_PHI = 600.0 # long run: ~95 oscillations of the equation
+
+
+def drift_run(method, b, phi_end, stop_at_exit):
+    """Integrate and record (steps, relative energy error). If stop_at_exit,
+    stop when the ray escapes (u back below 0) or falls in, like a real ray.
+    Otherwise keep going: past the exit, u goes negative and the equation just
+    keeps oscillating, which is unphysical but a clean long-run test."""
+    f = Rhs()
+    u, w, phi = 0.0, 1.0 / b, 0.0
+    e0 = energy(u, w)
+    steps, errs = [0], [0.0]
+    n = 0
+    step_fn = {"Euler": euler_step, "Leapfrog": leapfrog_step, "RK4": rk4_step}.get(method)
+    h, k1 = (DRIFT_H, None) if step_fn else (0.05, None)
+    while phi < phi_end:
+        if step_fn:
+            u_next, w_next = step_fn(f, u, w, h)
+            phi += h
+        else:  # RK45 with error control, as in trace_rk45
+            while True:
+                u5, w5, eu, ew, k7 = dp45_step(f, u, w, h, k1)
+                err = max(abs(eu) / (DRIFT_TOL * (1 + max(abs(u), abs(u5)))),
+                          abs(ew) / (DRIFT_TOL * (1 + max(abs(w), abs(w5)))))
+                h_used = h
+                h = min(h * (5.0 if err == 0 else min(5.0, max(0.2, 0.9 * err ** -0.2))), 0.5)
+                if err <= 1.0:
+                    u_next, w_next, k1 = u5, w5, k7
+                    phi += h_used
+                    break
+        n += 1
+        if stop_at_exit and (u_next < 0.0 or u_next >= U_HORIZON):
+            break
+        if u_next >= U_HORIZON:  # drifted over the photon sphere and fell in
+            break
+        u, w = u_next, w_next
+        steps.append(n)
+        errs.append(abs(energy(u, w) - e0) / e0)
+    return np.array(steps), np.array(errs)
+
+
+def drift_study():
+    fig, axes = plt.subplots(1, 2, figsize=(14, 5))
+    titles = [f"One real ray (b = {DRIFT_B:g}), until it escapes",
+              f"Long run: the equation continued for {DRIFT_LONG_PHI:g} rad"]
+    summary = []
+    for ax, (phi_end, stop) , title in zip(axes, [(PHI_MAX, True), (DRIFT_LONG_PHI, False)], titles):
+        for method in ("Euler", "Leapfrog", "RK4", "RK45"):
+            steps, errs = drift_run(method, DRIFT_B, phi_end, stop)
+            ax.loglog(steps[1:], np.maximum(errs[1:], 1e-17), color=COLORS[method],
+                      label=method, lw=1.4)
+            summary.append((title.split(":")[0].split(" (")[0], method, steps[-1], errs[-1], errs.max()))
+        ax.set_title(title, fontsize=11)
+        ax.set_xlabel("steps")
+        ax.grid(True, which="major", alpha=0.3)
+    axes[0].set_ylabel("relative drift in E = w² + u² − u³")
+    axes[0].legend(loc="upper left")
+    fig.suptitle(f"Drift in the conserved quantity  (fixed step h = {DRIFT_H}, "
+                 f"RK45 tol {DRIFT_TOL:g})", fontsize=12)
+    fig.tight_layout()
+    path = os.path.join(IMAGES, "integrator_drift.png")
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+
+    lines = ["| Run | Method | Steps | Final drift | Max drift |", "|---|---|---|---|---|"]
+    for run, m, n, last, mx in summary:
+        lines.append(f"| {run} | {m} | {n} | {last:.1e} | {mx:.1e} |")
+    with open(os.path.join(RESULTS, "drift.md"), "w") as fh:
+        fh.write("\n".join(lines) + "\n")
+    print("\n".join(lines))
+    return path
+
+
 def main():
     t0 = time.time()
     conv_rows, truth = convergence_study()
@@ -356,6 +459,8 @@ def main():
     print("Critical impact parameter (exact 2.5980762114):")
     crit_rows = critical_study()
     write_outputs(conv_rows, crit_rows)
+    print("Drift in the conserved quantity:")
+    print(f"Wrote {os.path.relpath(drift_study(), ROOT)}")
     print(f"Wrote analysis/results/  ({time.time() - t0:.0f} s total)")
 
 

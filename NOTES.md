@@ -349,3 +349,133 @@ For each method and setting, the smallest escaping b was found by bisection on [
   renderer's.
 - Leapfrog/symplectic integrators and drift in the conserved angular momentum are not done yet.
   They are planned for Week 3.
+
+---
+
+## Integrator accuracy, part 2 — leapfrog and float vs. double
+
+### Leapfrog
+
+Added a leapfrog (kick–drift–kick) step to `analysis/integrators.py`: half a velocity update
+from the pull at the current position, a full position update with the new velocity, then
+the second half velocity update from the pull at the new position. It costs 2 evaluations
+per step (the second could be reused as the next step's first; not done here).
+
+It is 2nd order, so it lands between Euler and RK4 on the error-vs-cost plot at every b.
+Its critical-b error shrinks exactly 100× per 10× smaller step:
+
+| Leapfrog step | Smallest escaping b | Error |
+|---|---|---|
+| h = 0.1 | 2.6002447072 | +2.2e-3 |
+| h = 0.01 | 2.5980978623 | +2.2e-5 |
+| h = 0.001 | 2.5980764279 | +2.2e-7 |
+
+Like Euler it errs high (the shadow comes out slightly too big), but 37× less than Euler at
+h = 0.1. For a single ray, which passes the hole once, RK4 is the better choice. Leapfrog's
+selling point, that it doesn't drift over long orbits, matters less here because even rays
+near the photon sphere only loop a few times.
+
+### Drift in the conserved quantity
+
+The orbit equation has a quantity that never changes along a true ray:
+`E = w^2 + u^2 - u^3` (= 1/b^2), where w = du/dphi. It is the analogue of energy for this
+equation. Each method was run on a b = 3 ray with the same step (h = 0.05; RK45 at tol 1e-6),
+recording the relative error in E every step. In the planar u equation, angular momentum is
+built in and can't drift, so E is the quantity to track. (In the 3D renderer, angular
+momentum h is conserved by symmetry.)
+
+Two runs: one real ray until it escapes, and a long run where the equation keeps going past
+the exit for 600 rad. Past the exit, u goes negative, which isn't physical, but it is a
+clean long-run test of each integrator.
+
+![Drift in E](images/integrator_drift.png)
+
+| Run | Method | Steps | Final drift | Max drift |
+|---|---|---|---|---|
+| One real ray | Euler | 100 | 9.0e-2 | 9.0e-2 |
+| One real ray | Leapfrog | 97 | 5.2e-6 | 4.8e-4 |
+| One real ray | RK4 | 97 | 6.4e-9 | 4.8e-8 |
+| One real ray | RK45 | 12 | 1.4e-6 | 2.5e-6 |
+| Long run | Euler | 271 (fell in) | 3.5e-1 | 3.6e-1 |
+| Long run | Leapfrog | 12000 | 4.1e-4 | 7.5e-4 |
+| Long run | RK4 | 12000 | 3.5e-6 | 3.5e-6 |
+| Long run | RK45 | 1759 | 3.7e-4 | 3.7e-4 |
+
+- **Euler** gains E steadily. In the long run it gains so much that the orbit gets pushed
+  over the photon sphere and falls in after 271 steps. This is the same effect that makes
+  Euler's shadow too big.
+- **Leapfrog's** error oscillates but stays bounded: about the same after 12,000 steps as
+  after 100. That is what being symplectic buys.
+- **RK4** has a much smaller error at the same step, but it grows steadily (roughly linearly
+  in the number of steps). Extrapolating, it would reach leapfrog's level after about 1.7
+  million steps, far more than any of our rays take. **RK45** drifts too: error control keeps
+  each step accurate, but doesn't stop the slow drift.
+- Conclusion: for rendering, where each ray is short, RK4 is the right choice. Leapfrog would
+  matter for long simulations (orbits that run for millions of steps), not for our images.
+
+### Image error vs. render time
+
+`analysis/image_error.py` reuses the milestone accuracy renders (`results/accuracy/`,
+640x360, 8 threads) and reports each setting's error against the adaptive-0.002 reference,
+both as % of pixels differing and as RMSE.
+
+![Image error vs. render time](images/image_error.png)
+
+| Step setting | Mean steps/ray | Render time (s) | Pixels differing | RMSE (0–255) |
+|---|---|---|---|---|
+| adaptive 0.1 | 74 | 0.143 | 0.004% | 0.96 |
+| adaptive 0.05 | 103 | 0.170 | 0.001% | 0.46 |
+| adaptive 0.02 | 230 | 0.387 | 0.001% | 0.46 |
+| adaptive 0.01 | 458 | 0.768 | 0.002% | 0.66 |
+| fixed 1 | 67 | 0.106 | 1.123% | 18.17 |
+| fixed 0.3 | 223 | 0.343 | 0.012% | 1.69 |
+| fixed 0.1 | 668 | 1.004 | 0.001% | 0.46 |
+| fixed 0.03 | 2224 | 3.543 | 0.000% | 0.00 |
+
+- Adaptive steps reach the same image quality as fixed steps much sooner: adaptive 0.05 has
+  the same error as fixed 0.1 (0.001%, RMSE 0.46) at 0.17 s instead of 1.0 s, about 6× faster.
+- Adaptive levels off at about 2 differing pixels (RMSE 0.46). Those pixels sit in the photon
+  ring and don't settle until the step is close to the reference's. The small bump at
+  adaptive 0.01 is the same couple of pixels flipping, not a real trend.
+- Fixed 0.03 matches the reference exactly (error 0, drawn at the bottom edge of the log plot).
+  Its steps are larger than the reference's near the hole (0.03 vs. about 0.003 at the
+  photon sphere), but with about 2,200 steps per ray both are accurate enough that every pixel
+  lands on the same color. It is also 9× slower than adaptive 0.02, which is only 2 pixels off.
+- The checker metric is coarse, so these are visible-error numbers. For numerical error,
+  see the critical-b table and error-vs-evaluations plot above.
+
+### Float vs. double
+
+`vec3.h` now has a `Real` type, `double` by default. Building with
+`cmake -S . -B build-float -DBH_FLOAT=ON` makes `Vec3` and the ray stepping in `geodesic.h`
+use `float` (camera setup, sky lookup and the disk stay as they were). `analysis/precision.py`
+renders the same scenes with both builds and counts pixels that differ by more than 2.5/255,
+the same metric as the milestone accuracy table.
+
+Sanity check: the double build after the change reproduces the milestone render exactly (0 pixels differ).
+
+640x360 checker sky, camera at r = 20, reference = double at adaptive step 0.002:
+
+| Step setting | Float vs. double | Double vs. reference | Float vs. reference |
+|---|---|---|---|
+| adaptive 0.02 (default) | 0.001% (2 pixels) | 0.001% | 0.002% |
+| adaptive 0.005 | 0.002% | 0.000% | 0.002% |
+| adaptive 0.002 | 0.005% | 0.000% | 0.005% |
+| fixed 0.03 | 0.004% | 0.000% | 0.004% |
+
+Star map at 1280x720 (camera (-20,0,2), FOV 55, step 0.02): 0.0011% of pixels differ
+(about 10 of 921,600), the largest by 13/255, and none by more than 50/255.
+
+![Float vs. double](images/precision_diff.png)
+
+- **Float is fine for the GPU port at our step sizes.** It changes a couple of pixels per
+  image, all at the edge of the photon ring, where rays loop around the hole and round-off
+  gets amplified.
+- **With float, smaller steps make it slightly worse, not better.** Going from step 0.02 to
+  0.002 takes 10× more steps, and each one adds round-off, so float's error grows from 0.001%
+  to 0.005% while double's error drops to 0. With float there is a best step size, and our
+  default 0.02 is already about there.
+- CPU times are about the same for both builds. The speedup from float is a GPU effect
+  (Person 1's measurements), not something this CPU test shows.
+- Caveat: the checker metric is coarse. Errors smaller than a checker square or a star don't
+  show up, so this measures visible error, not numerical error.

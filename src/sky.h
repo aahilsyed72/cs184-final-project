@@ -22,7 +22,7 @@ struct Color {
 inline void dir_to_equirect(const Vec3& d, double& u, double& v) {
     const double PI = 3.14159265358979323846;
     u = (std::atan2(d.y, d.x) + PI) / (2 * PI);
-    v = std::acos(std::clamp(d.z, -1.0, 1.0)) / PI;
+    v = std::acos(std::clamp(double(d.z), -1.0, 1.0)) / PI;
 }
 
 // An equirectangular image in linear RGB, sampled bilinearly
