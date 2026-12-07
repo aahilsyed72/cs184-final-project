@@ -349,3 +349,117 @@ For each method and setting, the smallest escaping b was found by bisection on [
   renderer's.
 - Leapfrog/symplectic integrators and drift in the conserved angular momentum are not done yet.
   They are planned for Week 3.
+
+
+---
+
+## Final disk results — Ronald Aung
+
+For the milestone, I added the disk, striped and blackbody shading, and the camera angle
+option. For the final part, I added gravitational redshift, Doppler beaming, and a more
+accurate way to find where a ray hits the disk.
+
+### Redshift and Doppler
+
+Redshift changes the temperature the camera sees based on where the light was emitted
+and where the camera is. With the horizon radius set to 1, the factor is
+`sqrt((1 - 1/r_hit) / (1 - 1/r_camera))`. In these views the camera is farther out than
+the disk, so the disk looks dimmer and warmer with `--redshift` on.
+
+For `--doppler`, the disk material moves in circular orbits, counterclockwise when viewed
+from above. Its speed, measured locally with light speed set to 1, is
+`1 / sqrt(2 * (r - 1))`. I use the photon direction at the hit, converted to the local
+frame, and calculate `D = 1 / (gamma * (1 - dot(velocity, photon_direction)))`.
+One detail that matters is flipping the ray direction: we trace from the camera into
+the scene, but the light travels the other way. The local conversion also adjusts the
+radial part of the tangent before normalizing it.
+
+Both effects multiply the emitted temperature. The shifted temperature goes into the
+RGB calculation and the existing `(T_observed / T_peak)^4` brightness scale. I don't
+multiply by the fourth power of the shift again, since that would count the dimming or
+brightening twice. Both flags are off by default and only affect blackbody shading.
+
+### Effect comparisons
+
+These are 1280x720 renders with four samples per pixel, the same star background, default
+exposure, and linear disk hits. Within each angle, only the effect flags change.
+The angle is measured from the disk's vertical axis, so 80 degrees is almost side-on.
+
+| Effect | 30 degrees | 80 degrees |
+|---|---|---|
+| Neither effect | ![Neither effect, 30 degrees](renders/no_effects_30.png) | ![Neither effect, 80 degrees](renders/no_effects_80.png) |
+| Redshift only | ![Redshift only, 30 degrees](renders/redshift_30.png) | ![Redshift only, 80 degrees](renders/redshift_80.png) |
+| Doppler only | ![Doppler only, 30 degrees](renders/doppler_30.png) | ![Doppler only, 80 degrees](renders/doppler_80.png) |
+| Both | ![Both, 30 degrees](renders/both_30.png) | ![Both, 80 degrees](renders/both_80.png) |
+
+Redshift dims the inner region without changing the disk's shape. Doppler makes the left
+side brighter and the right side dimmer in these views. With both on, the uneven brightness
+is still there, but the bright patch is smaller than with Doppler alone. The brightest
+parts clip to white, so some color differences are hidden at this exposure. These are
+visual comparisons, not a numerical ranking of which effect matters most.
+
+### Finding the disk hit more accurately
+
+The original method joins two ray positions with a straight line and finds where that
+line crosses z = 0. The new `--disk-hit bisection` mode checks the curved path instead.
+It starts from the previous ray state and takes a shorter RK4 step to the middle of the
+interval. Depending on which side of the plane that point is on, it keeps one half and
+tries again. It stops at `abs(z) < 1e-10` or after 24 trials. It uses the ray's original
+conserved angular momentum throughout. A crossing outside radii 3 to 15 still lets the
+ray continue. Linear remains the default.
+
+I compared both methods using `analysis/compare_disk_hits.py`. The test uses 320x180,
+one sample per pixel, one CPU thread, a checker sky, blackbody shading, and no redshift
+or Doppler. Each case runs three times; the times below are medians of the tracing loop,
+not file writing. Both methods use step scale 0.02. The reference uses bisection at 0.001,
+with another run at 0.0005 to check that the reference has settled down.
+
+Hit error means the distance between a method's hit position and the reference hit,
+in horizon-radius units. It only includes rays that hit the disk in both versions.
+
+| Angle | Method | Mean hit error | Max hit error | Render time | Extra RK4 steps/ray |
+|---|---|---|---|---|---|
+| 30° | linear | 5.063e-05 | 1.107e-04 | 0.1589 s | 0.00 |
+| 30° | bisection | 1.584e-08 | 5.105e-05 | 0.1828 s | 24.07 |
+| 80° | linear | 2.788e-05 | 2.193e-03 | 0.1601 s | 0.00 |
+| 80° | bisection | 1.549e-07 | 2.198e-03 | 0.1821 s | 20.59 |
+
+Bisection reduced the mean hit error by about 3,200x at 30 degrees and 180x at 80 degrees.
+It added 15.0% and 13.7% to render time, or about 0.415 and 0.382 microseconds per ray.
+The extra RK4 counts include every refined plane crossing, even ones outside the disk,
+so the average can exceed 24 per ray. Total force evaluations per ray went from 458.72
+to 555.00 at 30 degrees and 480.31 to 562.66 at 80 degrees.
+
+There were no outcome disagreements and no rays hit the step limit. The mean difference
+between the two references was 9.23e-11 at 30 degrees and 2.42e-10 at 80 degrees,
+much smaller than the errors being measured. The reference is still a numerical estimate,
+not an exact answer.
+
+The bisection PNGs matched the reference PNGs exactly at this resolution and 8-bit color
+precision. Linear's average absolute sRGB image errors were 7.67e-6 and 2.00e-6 on a
+0-to-1 scale. That means the position improvement is much larger than the visible change.
+At 80 degrees, the worst hit error did not improve: it changed from about 0.002193 to
+0.002198. Refining the crossing can't fix errors already built up earlier along the ray.
+We haven't isolated the cause of that worst-case ray.
+
+Full data: [summary.csv](results/disk_hits/summary.csv). Difference images are absolute
+RGB differences amplified 20x, using the same scale:
+
+| Angle | Linear vs. reference | Bisection vs. reference |
+|---|---|---|
+| 30° | [Difference](results/disk_hits/30_linear_difference_20x.png) | [Difference](results/disk_hits/30_bisection_difference_20x.png) |
+| 80° | [Difference](results/disk_hits/80_linear_difference_20x.png) | [Difference](results/disk_hits/80_bisection_difference_20x.png) |
+
+### Checks and limitations
+
+The small C++ test in `tests/disk_hit_test.cpp` checks a curved crossing against tiny RK4
+steps, crossings in both directions, hits exactly at a step endpoint, and misses through
+the central hole. Temporary checks also covered the redshift and Doppler factors and
+unchanged shading when the flags are off. The code builds successfully.
+
+The main lesson for me was that a more accurate hit doesn't always make a visibly different
+pixel. Linear was already close in these images; bisection gave better position accuracy
+at a measurable extra cost. The disk still has zero thickness, and the endpoint sign check
+can miss crossings within a large step. The blackbody RGB colors are an approximation,
+not a full spectral calculation. The camera is stationary and the disk uses circular
+orbits. Changing the shading doesn't change the ray paths.

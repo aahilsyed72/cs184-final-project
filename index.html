@@ -123,8 +123,42 @@
     </figure>
 </div>
 <p>
-    All four images are 1280&times;720. The temperature peaks at 6500 K just outside the inner edge, and we use an approximate temperature-to-RGB conversion with brightness scaled by relative temperature to the fourth power. Redshift and Doppler effects are still to come; the outer disk is cropped by the current camera framing.
+    All four images are 1280&times;720. The temperature peaks at 6500 K just outside the inner edge, and we use an approximate temperature-to-RGB conversion with brightness scaled by relative temperature to the fourth power. These milestone images have redshift and Doppler turned off; the outer disk is cropped by the current camera framing.
 </p>
+
+<section id="final-disk-results">
+<h3>Final disk results — Ronald Aung</h3>
+<p>For the milestone, I added the disk intersections, stripes, temperature-based colors, and camera angle option. For the final part, I added redshift, Doppler beaming, and bisection for disk hits.</p>
+<p>Redshift changes the observed temperature by <code>sqrt((1 - 1/r_hit) / (1 - 1/r_camera))</code>. For Doppler, the disk moves in circular orbits with local speed <code>1 / sqrt(2 * (r - 1))</code>. I use the photon direction at the hit in the local frame and flip the backward-traced tangent to get the light's actual travel direction. The Doppler factor is <code>1 / (gamma * (1 - velocity · photon_direction))</code>. Both factors change the temperature used for color and brightness, so they aren't applied a second time to brightness.</p>
+<p>The flags <code>--redshift</code> and <code>--doppler</code> work separately. These comparisons use the same camera settings within each angle, 1280&times;720, four samples per pixel, and linear disk hits. Click an image to see it at full size.</p>
+<table>
+<caption>Disk effects at 30&deg; and 80&deg; from the vertical axis</caption>
+<tr><th>Effect</th><th>30&deg;</th><th>80&deg;</th></tr>
+<tr><th scope="row">Neither</th><td><a href="renders/no_effects_30.png"><img src="renders/no_effects_30.png" style="max-width:100%; height:auto" alt="Neither effects at 30 degrees"></a></td><td><a href="renders/no_effects_80.png"><img src="renders/no_effects_80.png" style="max-width:100%; height:auto" alt="Neither effects at 80 degrees"></a></td></tr>
+<tr><th scope="row">Redshift</th><td><a href="renders/redshift_30.png"><img src="renders/redshift_30.png" style="max-width:100%; height:auto" alt="Redshift effects at 30 degrees"></a></td><td><a href="renders/redshift_80.png"><img src="renders/redshift_80.png" style="max-width:100%; height:auto" alt="Redshift effects at 80 degrees"></a></td></tr>
+<tr><th scope="row">Doppler</th><td><a href="renders/doppler_30.png"><img src="renders/doppler_30.png" style="max-width:100%; height:auto" alt="Doppler effects at 30 degrees"></a></td><td><a href="renders/doppler_80.png"><img src="renders/doppler_80.png" style="max-width:100%; height:auto" alt="Doppler effects at 80 degrees"></a></td></tr>
+<tr><th scope="row">Both</th><td><a href="renders/both_30.png"><img src="renders/both_30.png" style="max-width:100%; height:auto" alt="Both effects at 30 degrees"></a></td><td><a href="renders/both_80.png"><img src="renders/both_80.png" style="max-width:100%; height:auto" alt="Both effects at 80 degrees"></a></td></tr>
+</table>
+<p>Redshift makes the disk dimmer and warmer. Doppler makes the left side brighter and the right side dimmer in these views. With both on, the bright patch shrinks compared to Doppler alone. The shape stays the same. Some of the brightest areas clip to white, which hides color differences.</p>
+<h4>Linear interpolation vs. bisection</h4>
+<p>Linear interpolation estimates the crossing on a straight segment between two ray positions. Bisection takes shorter RK4 steps from the previous state and keeps narrowing the interval around z = 0, up to 24 trials. This follows the curved path within the step and gives a refined position and tangent.</p>
+<p>I tested both at step scale 0.02 against bisection at 0.001, then checked that reference against 0.0005. The test uses 320&times;180, one sample per pixel, one CPU thread, a checker sky, and no shading effects. Times are medians of three tracing runs. Hit error is distance from the reference hit, in horizon-radius units.</p>
+<table>
+<tr><th>Angle</th><th>Method</th><th>Mean hit error</th><th>Render time</th></tr>
+<tr><td>30&deg;</td><td>linear</td><td>5.063e-05</td><td>0.1589 s</td></tr>
+<tr><td>30&deg;</td><td>bisection</td><td>1.584e-08</td><td>0.1828 s</td></tr>
+<tr><td>80&deg;</td><td>linear</td><td>2.788e-05</td><td>0.1601 s</td></tr>
+<tr><td>80&deg;</td><td>bisection</td><td>1.549e-07</td><td>0.1821 s</td></tr>
+</table>
+<p>Bisection cut the average error by about 3,200&times; at 30&deg; and 180&times; at 80&deg;, for 15.0% and 13.7% more time. It used about 24.07 and 20.59 extra RK4 steps per ray, counting all plane crossings. There were no outcome disagreements or step-limit rays. Halving the reference step changed mean hit positions by only 9.23e-11 and 2.42e-10.</p>
+<p>The bisection images matched the reference's saved 8-bit PNG colors, but that doesn't mean the paths were exact. Linear's image errors were already very small. At 80&deg;, the maximum position error stayed around 0.0022 and was slightly larger with bisection. Refining the last crossing doesn't fix errors from earlier steps. That was the main takeaway: a much smaller position error doesn't always make a visible difference.</p>
+<p><a href="results/disk_hits/summary.csv">Full measurements</a> &middot; Difference images (absolute RGB difference, amplified 20&times;):
+<a href="results/disk_hits/30_linear_difference_20x.png">30&deg; linear</a>,
+<a href="results/disk_hits/30_bisection_difference_20x.png">30&deg; bisection</a>,
+<a href="results/disk_hits/80_linear_difference_20x.png">80&deg; linear</a>,
+<a href="results/disk_hits/80_bisection_difference_20x.png">80&deg; bisection</a>.</p>
+<p>The disk is still infinitely thin, the RGB shading is approximate, and large steps can miss crossings that don't show up as a sign change. The numerical checks cover disk crossings and the shift factors; the full comparison measures the accuracy and cost on these two views.</p>
+</section>
 
 <h3>Integrator accuracy</h3>
 <p>
@@ -153,7 +187,7 @@
 
 <h2>Progress Relative to Our Plan</h2>
 <p>
-    Week 1 is complete: the renderer traces curved rays and renders the shadow against a star background. The disk part of Week 2 is also done, with striped and temperature-based shading and renders at 30&deg; and 80&deg;. We went beyond the plan on measurement, adding step-count heatmaps, timing, and a fixed vs. adaptive comparison, because the proposal feedback asked for deeper evaluation of the numerical methods. The first part of the Week 3 numerical-methods work is also finished: Euler, RK4 and adaptive RK45 are compared against the exact deflection angle, both for error against cost and for where each method places the shadow's edge. Leapfrog and drift in the conserved angular momentum are still to come. The GPU port, originally planned for Week 2, has not started yet; it has moved to Week 3 in the updated plan below.
+    Week 1 is complete: the renderer traces curved rays and renders the shadow against a star background. The disk part of Week 2 is also done, with striped and temperature-based shading and renders at 30&deg; and 80&deg;. For the final disk work, we added redshift, Doppler beaming, and a measured comparison of linear and bisection disk hits. We went beyond the plan on measurement, adding step-count heatmaps, timing, and a fixed vs. adaptive comparison, because the proposal feedback asked for deeper evaluation of the numerical methods. The first part of the Week 3 numerical-methods work is also finished: Euler, RK4 and adaptive RK45 are compared against the exact deflection angle, both for error against cost and for where each method places the shadow's edge. Leapfrog and drift in the conserved angular momentum are still to come. The GPU port, originally planned for Week 2, has not started yet; it has moved to Week 3 in the updated plan below.
 </p>
 
 <h2>Updated Work Plan</h2>
@@ -161,7 +195,7 @@
     Our proposal feedback noted that the core equations are well known and asked us to focus on numerical methods and GPU optimization. The rest of the project centers on careful comparison and measurement:
 </p>
 <ul>
-    <li><b>Week 3: Numerical methods and disk shading.</b> Compare Euler, RK4, adaptive RK45 and leapfrog integrators against the exact deflection angle, measuring error vs. cost, drift in conserved angular momentum, and image error against a high-accuracy reference render. Compare linear interpolation against root finding for disk hits. Add gravitational redshift and Doppler beaming.</li>
+    <li><b>Week 3: Numerical methods and disk shading.</b> Compare Euler, RK4, adaptive RK45 and leapfrog integrators against the exact deflection angle, measuring error vs. cost, drift in conserved angular momentum, and image error against a high-accuracy reference render. The disk work is now complete: linear vs. bisection hit comparisons, gravitational redshift, and Doppler beaming are shown above.</li>
     <li><b>Week 3: GPU port.</b> Port the integrator to a GPU shader and measure frame time against the CPU version.</li>
     <li><b>Week 4: GPU optimization.</b> Add one optimization at a time and time each: float vs. double precision, adaptive steps, a precomputed deflection lookup table (possible because a non-spinning black hole is spherically symmetric), and reducing uneven work between pixels, which our heatmaps show is concentrated near the photon ring. Report a speedup table and a frame-time vs. accuracy plot.</li>
     <li><b>Week 4: Final results.</b> Final renders at several viewing angles, a flythrough video, and the presentation.</li>
