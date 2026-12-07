@@ -1,0 +1,2 @@
+width,height,spp,threads,step_mode,step_param,render_s,total_steps,steps_per_s,mean_steps_per_ray,max_steps_pixel,captured_pct,maxstep_rays
+320,180,1,1,adaptive,0.02,0.1598,6916406,4.3283e+07,120.1,514,3.382,0

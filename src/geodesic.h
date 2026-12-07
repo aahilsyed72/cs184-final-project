@@ -32,6 +32,12 @@ struct RayState {
     Vec3 v;  // direction (dx/dλ)
 };
 
+// Shared by tracing and disk-hit refinement so both use the same step length.
+inline double ray_step_size(const RayState& s, const TraceParams& p) {
+    return p.adaptive ? std::clamp(p.step_scale * length(s.x), p.dl_min, p.dl_max)
+                      : p.fixed_dl;
+}
+
 // Acceleration from the geodesic equation above. h2 = h² is constant along a ray.
 inline Vec3 geodesic_accel(const Vec3& x, double h2) {
     double r2 = dot(x, x);
@@ -69,7 +75,7 @@ RayResult trace_ray(RayState s, const TraceParams& p, OnStep&& on_step,
         if (r < p.r_horizon) { result = RayResult::Captured; break; }
         if (r > p.r_escape && dot(s.x, s.v) > 0) { result = RayResult::Escaped; break; }
 
-        double dl = p.adaptive ? std::clamp(p.step_scale * r, p.dl_min, p.dl_max) : p.fixed_dl;
+        double dl = ray_step_size(s, p);
         RayState prev = s;
         rk4_step(s, h2, dl);
         if (on_step(prev, s)) {

@@ -1,0 +1,4 @@
+disk refinement: 1083474 extra RK4 steps, 18.810 extra steps/ray, 19234.022 total force evaluations/ray
+wrote /Users/macbookpro/Desktop/cs184-final-project/results/disk_hits/80_tighter_reference.png  (320x180, 1 spp, 1 threads, adaptive step 0.0005)  6.192 s
+rays: 1948 captured (3.38%), 17606 escaped, 38046 hit disk, 0 hit max steps
+steps: 275886448 total, 4789.7 per ray, 4.46e+07 steps/s

@@ -1,0 +1,4 @@
+disk refinement: 1386468 extra RK4 steps, 24.071 extra steps/ray, 555.001 total force evaluations/ray
+wrote /Users/macbookpro/Desktop/cs184-final-project/results/disk_hits/30_bisection.png  (320x180, 1 spp, 1 threads, adaptive step 0.02)  0.180 s
+rays: 3088 captured (5.36%), 2348 escaped, 52164 hit disk, 0 hit max steps
+steps: 6605550 total, 114.7 per ray, 3.67e+07 steps/s

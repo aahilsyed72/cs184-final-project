@@ -4,8 +4,10 @@
 #include "sky.h"  // Color stores linear RGB.
 #include <cmath>
 #include <algorithm>
+#include <cassert>
 
 enum class DiskShading { Stripes, Blackbody };
+enum class DiskHitMethod { Linear, Bisection };
 
 // A thin, opaque ring in the z = 0 plane. Distances use r_s = 1.
 struct DiskParams {
@@ -14,16 +16,18 @@ struct DiskParams {
     bool enabled = true;  // false (--disk none): no disk, the original Stage 1 scene
     bool redshift = false;  // Turn on with --redshift. Off keeps the old colors.
     bool doppler = false;   // Turn on with --doppler to include disk motion.
+    DiskHitMethod hit_method = DiskHitMethod::Linear;
     DiskShading shading = DiskShading::Blackbody;
     double peak_temperature = 6500.0;  // Kelvin; chosen for visible warm/white colors.
 };
 
-// Approximate one curved integration step by a straight segment and find
-// its intersection with the disk. A miss leaves `hit` unchanged, allowing
-// the caller to keep tracing and test later plane crossings.
+// Find a plane crossing, then check whether it falls inside the disk.
+// Bisection needs the full step length and the ray's original h2. A miss
+// leaves `hit` unchanged, so tracing can continue to later crossings.
 inline bool intersect_disk(const RayState& prev, const RayState& cur,
                            Vec3& hit, const DiskParams& disk = DiskParams{},
-                           Vec3* hit_tangent = nullptr) {
+                           Vec3* hit_tangent = nullptr, double step_length = 0.0,
+                           double h2 = 0.0, int* extra_steps = nullptr) {
     const double z0 = prev.x.z;
     const double z1 = cur.x.z;
 
@@ -36,6 +40,30 @@ inline bool intersect_disk(const RayState& prev, const RayState& cur,
 
     const double t = z0 / (z0 - z1);
     Vec3 candidate = prev.x + (cur.x - prev.x) * t;
+    Vec3 tangent = prev.v + (cur.v - prev.v) * t;
+    if (disk.hit_method == DiskHitMethod::Bisection) {
+        assert(step_length > 0.0);
+        // Search the curved path, not the line between the endpoints.
+        // Each trial starts at prev and takes a shorter RK4 step. Use the
+        // same conserved h2 as the full ray, not a newly estimated value.
+        double low = 0.0;
+        double high = step_length;
+        RayState trial = cur;
+        if (z1 != 0.0) {
+            for (int i = 0; i < 24; ++i) {
+                const double middle = (low + high) / 2.0;
+                trial = prev;
+                rk4_step(trial, h2, middle);
+                if (extra_steps) ++(*extra_steps);
+                if (std::abs(trial.x.z) < 1e-10) break;
+                const bool same_side = (trial.x.z > 0.0) == (z0 > 0.0);
+                if (same_side) low = middle;
+                else high = middle;
+            }
+        }
+        candidate = trial.x;
+        tangent = trial.v;
+    }
     candidate.z = 0.0;
     const double r = std::hypot(candidate.x, candidate.y);
     if (!(r >= disk.inner_radius && r <= disk.outer_radius)) return false;
@@ -43,7 +71,7 @@ inline bool intersect_disk(const RayState& prev, const RayState& cur,
     hit = candidate;
     // Estimate the ray tangent at the same point as the position. This still
     // points from the camera into the scene, not in the light's travel direction.
-    if (hit_tangent) *hit_tangent = prev.v + (cur.v - prev.v) * t;
+    if (hit_tangent) *hit_tangent = tangent;
     return true;
 }
 
