@@ -42,15 +42,12 @@ Branch: `redshift`
 ## Person 3: Integrator accuracy, part 2
 Branch: `integrators`
 
-- [ ] Add a leapfrog (symplectic) integrator to `analysis/integrators.py` and add it to the
-      existing error-vs-evaluations plot and critical-b table.
+
 - [ ] Track drift in the conserved angular momentum h (and the orbit's "energy" for the u
       equation) over the integration for Euler, RK4, RK45 and leapfrog. Plot drift vs. steps.
 - [ ] Image error against a high-accuracy reference render: using `results/accuracy/ref.png`
       (regenerate it if needed), report the error of each fixed and adaptive setting as a number
       (RMSE or % of pixels changed) and plot it against render time.
-- [ ] Measure the precision side of float vs. double for Person 1, comparing a float build of
-      the renderer against the double reference with the same image-error metric.
 
 ## Person 4: Final renders, flythrough, website, presentation
 Branch: `final`
