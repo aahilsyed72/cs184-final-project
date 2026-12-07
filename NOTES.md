@@ -637,3 +637,161 @@ the deflection to the exact value.
   so the typical trough value is reported instead (median over 0.001 ≤ h ≤ 0.03).
 - Takeaway for the GPU port: use float, and **don't** shrink the step to compensate. With
   float, smaller steps make things worse.
+
+---
+
+## GPU port and GPU optimization (Aahil)
+
+### What was built
+- `--gpu MODE` renders the same scene on the GPU with Metal (Apple M3, 10-core GPU). Every
+  CPU feature is supported: adaptive/fixed steps, disk with stripes or blackbody, `--redshift`,
+  `--doppler`, `--disk-hit bisection`, star map or checker sky, `--spp`, `--inclination`.
+  The PNG, heatmap, CSV and ray counts go through the same code as the CPU path.
+- `src/gpu/kernels.metal` holds four kernels, each a separate optimization to measure:
+  - `mega`: one thread per pixel, float, traces each ray from start to finish. A direct
+    port of `trace_ray` + `intersect_disk` + `shade_disk`.
+  - `df64`: the same in **emulated double**. Apple GPUs have no FP64 hardware at all, so a
+    "double" is a pair of floats (hi + lo) combined with error-free sums and `fma` products
+    (~48 bits of mantissa). It is compiled in a second library with fast math off, because
+    the error-free tricks need exact IEEE rounding.
+  - `wave`: wavefront version for uneven per-pixel work. Each pass advances every live ray
+    by at most N steps, then the survivors are compacted into a new list (one atomic per
+    SIMD group, using `simd_prefix_exclusive_sum`), so the next pass has no finished lanes.
+    Once few rays are left, the last pass just finishes them.
+  - `lut`: precomputed **deflection lookup table**. A Schwarzschild hole is spherically
+    symmetric, so for a camera at radius r0 every ray is the same 2D orbit, rotated. The only
+    thing that varies per pixel is the launch angle alpha from the outward radial
+    direction. `src/lut.h` traces N launch angles once on the CPU (double, OpenMP) and stores
+    each one's fate, exit angle, and u = 1/r at M orbit angles (Hermite-interpolated between
+    RK4 steps). Per pixel, the GPU computes alpha and the orbit plane, then reads off the exit
+    direction. The disk hit is where the orbit plane meets z = 0 (at orbit angle
+    phi_n + k*pi), so it checks r at those angles. The Doppler tangent comes from du/dphi.
+    No integration per pixel at all.
+- The shader is compiled from source when the program starts (`newLibraryWithSource`), since
+  the offline `metal` compiler only comes with full Xcode. CMake embeds
+  `gpu_shared.h + kernels.metal` into the binary as a string. `gpu_shared.h` is one parameter
+  struct that compiles as both C++ and Metal (4-byte fields only, so both layouts match).
+- `--repeat N` does a warm-up run and reports the median of N timed runs; `--bench-csv`
+  appends a row per run. `scripts/bench_gpu.sh` runs everything below, and
+  `scripts/summarize_gpu.py` scores every image and writes `results/gpu/summary.md`
+  (all tables), `results/gpu/accuracy.csv`, and the plots. `scripts/compare_images.py`
+  compares any renders against a reference.
+
+### Does it match the CPU?
+Same metric as the milestone and Person 3: % of pixels where any channel is off by more than
+2/255, against the CPU double render with the same settings.
+
+| scene | GPU float | GPU df64 | GPU wavefront | GPU table (4096x1024) |
+|---|---|---|---|---|
+| default, 1280x720, 1 spp | 0.0021% (RMSE 0.10) | 0.0002% (0.09) | 0.0021% (0.10) | 0.016% (1.21) |
+| 80°, redshift + Doppler + bisection, 4 spp | 0.0048% (0.13) | 0.0000% (max 1/255) | 0.0048% (0.13) | 0.042% (1.26) |
+| 30°, checker sky + stripes | 0.0029% | — | — | 0.031% |
+
+Ray counts agree to a few rays out of 921,600 (e.g. 28,592 captured on both). df64 matches
+the CPU to within 1/255 on every pixel with all disk effects on, which checks both the
+port and the float-float arithmetic. The float differences are single pixels at the edge of
+the photon ring, as Person 3's float build predicted. Difference images (×20):
+`images/gpu_diff_mega.png` (nearly black) and `images/gpu_diff_lut.png` (a thin ring at the
+shadow edge plus a few shifted stars).
+
+### Speed
+1280x720, 1 spp, default camera, star sky + blackbody disk, adaptive 0.02. Frame time is
+the median wall clock for a whole frame (dispatch to completion; for the table, including
+building it on the CPU). Error is against a CPU double render with step 0.002.
+
+![Frame time by method](images/gpu_speedup.png)
+
+| method | frame time | vs CPU 1 thread | vs CPU 8 threads | vs GPU float | pixels differing |
+|---|---|---|---|---|---|
+| CPU, 1 thread (double) | 7590 ms | 1× | — | — | 0.0055% |
+| CPU, 8 threads OpenMP (double) | 1008 ms | 7.5× | 1× | — | 0.0055% |
+| GPU, emulated double (df64) | 383 ms | 20× | 2.6× | 0.04× | 0.0056% |
+| **GPU, float** | **15.0 ms** | **504×** | **67×** | 1× | 0.0077% |
+| GPU, float + wavefront (best budget, 64) | 20.0 ms | 379× | 50× | 0.75× | 0.0077% |
+| GPU, float + lookup table, rebuilt per frame | 14.7 ms | 518× | 69× | 1.02× | 0.021% |
+| GPU, float + lookup table, reused | 3.6 ms | ~2100× | ~280× | ~4.2× | 0.021% |
+
+(Full tables, including every wavefront budget and table size: `results/gpu/summary.md`.)
+
+### Optimization by optimization
+- **GPU at all: 67× faster than 8 CPU threads.** 15 ms per frame is about 66 fps at 1280x720,
+  so the flythrough can be rendered at full resolution quickly.
+- **Float vs. double: double costs 25×.** With no FP64 hardware, each double add becomes ~20
+  float operations and each multiply ~5 plus an `fma`. Across step sizes df64 is 17–26×
+  slower than float, and only 2.6× faster than the 8-thread CPU. What it buys is small at
+  our step size: at step 0.02 the error is mostly truncation, so float (0.0077%) and df64
+  (0.0056%) are nearly the same, and df64 equals the CPU double (0.0055%). Float only
+  falls behind at small steps: at step 0.005, float stays at 0.0071% while df64 drops to
+  0.0005%. That's the round-off floor from Person 3's U-curve, now on the GPU. **Use float
+  at step ~0.02.**
+- **Adaptive vs. fixed steps: adaptive is 9× faster on the GPU too.** Fixed 0.03 takes 1344
+  steps per ray against adaptive's 142, and frame time scales with it: 15.0 → 136 ms on the GPU,
+  1.0 → 8.7 s on the CPU. Same ratio on both, because both are bound by how many RK4 steps
+  they do.
+- **Wavefront compaction: slower, not faster (0.45–0.75× of plain float).** Measured honestly,
+  it never paid off. Reasons:
+  - **There was almost no imbalance to fix.** From per-pixel step counts (`--hits`), if each
+    32-lane SIMD group waits for its slowest ray, the plain kernel's 8x4 pixel blocks keep
+    **98.2%** of lanes busy (32x1 row segments: 96.2%). Neighbouring pixels take nearly the
+    same path, so they take nearly the same number of steps. Disk hits also cut off the long
+    rays: max 584 steps, 99th percentile 360, mean 142. Utilization would only fall to 47% with
+    no pixel locality (32 random pixels per group). So the heatmap's hot spots are spatially
+    smooth, which is the case where SIMD hardware is already efficient.
+  - Every pass reads and writes each live ray's state (32 bytes) to memory, while the plain
+    kernel keeps it in registers the whole time.
+  - Each pass is a separate command buffer the CPU waits on (7–44 passes), and each round trip
+    costs a fraction of a millisecond, against a 15 ms frame. Timings were also noisy from run
+    to run (budget 32 came out slower than 16 and 64).
+  - It would pay off for scenes with much more uneven work, such as many rays near the photon
+    sphere or a camera inside r = 3. Indirect dispatch (the GPU sizes its own next pass) would
+    remove the CPU round trips; we didn't do that.
+- **Lookup table: the GPU kernel drops from ~13 ms to 0.7 ms (~20×).** The frame is then
+  limited by building the table on the CPU (11 ms for 4096x1024). If the table is rebuilt
+  every frame, the total is the same as plain float. The table only depends on the camera's
+  **radius**, so a camera that turns or orbits at a fixed distance reuses it: 3.6 ms per
+  frame (upload + kernel), about 4× faster than plain float. Smaller tables build faster:
+  1024x256 takes 3 ms to build, 4.9 ms per frame, at 0.08% pixels differing.
+  The cost is accuracy: interpolating in alpha blurs the exit direction where it changes
+  fastest (right at the shadow edge) and shifts some stars by a fraction of a pixel. Error
+  falls as the table grows (0.26% → 0.011% from 512x128 to 8192x2048).
+
+### Frame time vs. accuracy
+![Frame time vs. image error](images/gpu_frame_time_vs_error.png)
+
+- GPU float is about 40–70× to the left of the CPU line. At coarse steps (0.2–0.05) the two
+  have the same error, which is all truncation. From step 0.02 down, float levels off at
+  0.005–0.008% while the CPU and df64 keep improving to 0.0005%. That's the float round-off
+  floor, and df64 follows the CPU line exactly, just 2–4× faster.
+- The table is the fastest option if ~0.03% error is acceptable: 2048x512 takes 6.8 ms per
+  frame including the build. For anything better, plain float with adaptive step 0.02–0.05
+  (11–15 ms) wins.
+- Fixed steps are much slower at the same error (fixed 0.3 is 15 ms at 0.05%, adaptive 0.05
+  is 11 ms at 0.013%). Fixed 0.1 does reach a slightly lower floor (0.0037%) than any
+  adaptive float run, probably because it takes fewer tiny steps near the hole and so
+  builds up less round-off. But it takes 93 ms to get there.
+
+### Problems hit
+1. **`half` is a type in Metal.** The df64 RK4 step used a variable named `half` (half the
+   step) and the shader failed to compile at runtime. Renamed.
+2. **No double precision on the GPU.** This was the plan's "float vs. double" item, and it
+   turned into writing float-float arithmetic. It only works with fast math off: fast math
+   lets the compiler rearrange `(a + b) - a`, which deletes exactly the rounding error the
+   trick keeps.
+3. **The team's work landed while this was in progress.** Redshift, Doppler, bisection, and
+   `BH_FLOAT` were merged to `main` first. The kernels were updated to match: bisection reruns
+   RK4 from the start of the crossing step with the ray's original h2, and the Doppler
+   tangent is interpolated (linear) or comes from the refined step (bisection), the same as
+   on the CPU.
+4. **Lookup-table edge cases.** Near the shadow edge, neighbouring table entries can have
+   different fates (one escapes, one is captured). Blending them produces nonsense, so the
+   kernel uses the nearest entry there. Computing alpha with `acos` lost all precision for
+   rays aimed almost straight at the hole, so it uses `atan2(|d × r̂|, d·r̂)`. When the camera
+   sits on the disk plane, the crossing at phi = 0 is the camera itself and is skipped,
+   matching the CPU's rule of not counting a step that starts on the plane.
+
+### Caveats
+- One GPU (M3, unified memory). GPU times exclude one-time setup (shader compile ~0.1 s, sky
+  upload). The table build is counted in its frame time unless the row says "reused".
+- The table assumes a static camera at one radius and a perfectly symmetric hole. It
+  wouldn't work for a spinning (Kerr) hole, and a moving camera's speed isn't modelled.
+- Same coarse pixel metric as the milestone, so these are visible errors, not numerical ones.

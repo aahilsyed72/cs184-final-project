@@ -20,3 +20,6 @@ __pycache__/
 renders/flythrough*/frames/
 renders/flythrough*/render.log
 renders/flythrough*/preview.png
+
+# GPU benchmark renders (regenerate with scripts/bench_gpu.sh)
+results/gpu/renders/
