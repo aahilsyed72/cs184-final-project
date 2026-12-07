@@ -133,7 +133,7 @@ inline double gravitational_redshift(double emission_radius, double camera_radiu
 inline Vec3 disk_velocity(const Vec3& hit) {
     const double r = std::hypot(hit.x, hit.y);
     const double speed = 1.0 / std::sqrt(2.0 * (r - 1.0));
-    const Vec3 tangent{-hit.y / r, hit.x / r, 0.0};
+    const Vec3 tangent{Real(-hit.y / r), Real(hit.x / r), Real(0)};
     return tangent * speed;
 }
 
