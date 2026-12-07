@@ -63,6 +63,8 @@ static void usage() {
         "  --spp n             samples per pixel        (default 1; use 4 or 9 to antialias)\n"
         "  --sky S             stars | checker | path/to/equirect.(png|jpg|hdr)\n"
         "  --disk MODE         blackbody | stripes | none (default blackbody)\n"
+        "  --redshift          apply gravitational redshift to blackbody disk colors\n"
+        "  --doppler           include disk motion in blackbody color and brightness\n"
         "  --exposure e        brightness multiplier    (default 1)\n"
         "  --step k            adaptive step factor, dλ = k*r (default 0.02)\n"
         "  --fixed dl          use a FIXED step dλ = dl instead of adaptive (e.g. 0.03)\n"
@@ -122,6 +124,8 @@ static Options parse_args(int argc, char** argv) {
                 std::exit(1);
             }
         }
+        else if (a == "--redshift") o.disk.redshift = true;
+        else if (a == "--doppler") o.disk.doppler = true;
         else if (a == "--exposure") o.exposure = std::atof(next());
         else if (a == "--step") o.trace.step_scale = std::atof(next());
         else if (a == "--rmax") o.trace.r_escape = std::atof(next());
@@ -236,6 +240,12 @@ int main(int argc, char** argv) {
     auto sample_sky = [&](const Vec3& d) { return use_checker ? checker_sky(d) : sky.sample(d); };
 
     Camera cam(opt);
+    // Every pixel uses the same camera, so calculate its radius just once.
+    const double camera_radius = length(cam.pos);
+    if (opt.disk.redshift && (!std::isfinite(camera_radius) || camera_radius <= 1.0)) {
+        std::fprintf(stderr, "--redshift needs a camera outside the horizon (radius > 1)\n");
+        return 1;
+    }
     cam.static_observer = !opt.flatcam;
     const int W = opt.width, H = opt.height;
     const int grid = std::max(1, (int)std::lround(std::sqrt((double)opt.spp)));
@@ -266,19 +276,20 @@ int main(int argc, char** argv) {
                     RayState end;
                     bool disk_hit = false;
                     Vec3 hit_position;
+                    Vec3 hit_tangent;
                     int nsteps = 0;
                     RayResult res = trace_ray(
                         s, opt.trace,
                         [&](const RayState& prev, const RayState& cur) {
                             if (!disk.enabled) return false;
-                            disk_hit = intersect_disk(prev, cur, hit_position, disk);
+                            disk_hit = intersect_disk(prev, cur, hit_position, disk, &hit_tangent);
                             return disk_hit;  // Opaque disk: stop at the first valid hit.
                         }, &end,
                         &nsteps);
                     pixel_steps += nsteps;
                     // Callback termination returns MaxSteps, so check the disk flag first.
                     if (disk_hit) {
-                        acc += shade_disk(hit_position, disk);
+                        acc += shade_disk(hit_position, disk, camera_radius, hit_tangent);
                         ++n_disk;
                     } else if (res == RayResult::Escaped) {
                         acc += sample_sky(normalize(end.v));

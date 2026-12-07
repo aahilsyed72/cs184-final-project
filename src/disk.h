@@ -12,6 +12,8 @@ struct DiskParams {
     double inner_radius = 3.0;
     double outer_radius = 15.0;
     bool enabled = true;  // false (--disk none): no disk, the original Stage 1 scene
+    bool redshift = false;  // Turn on with --redshift. Off keeps the old colors.
+    bool doppler = false;   // Turn on with --doppler to include disk motion.
     DiskShading shading = DiskShading::Blackbody;
     double peak_temperature = 6500.0;  // Kelvin; chosen for visible warm/white colors.
 };
@@ -20,7 +22,8 @@ struct DiskParams {
 // its intersection with the disk. A miss leaves `hit` unchanged, allowing
 // the caller to keep tracing and test later plane crossings.
 inline bool intersect_disk(const RayState& prev, const RayState& cur,
-                           Vec3& hit, const DiskParams& disk = DiskParams{}) {
+                           Vec3& hit, const DiskParams& disk = DiskParams{},
+                           Vec3* hit_tangent = nullptr) {
     const double z0 = prev.x.z;
     const double z1 = cur.x.z;
 
@@ -38,6 +41,9 @@ inline bool intersect_disk(const RayState& prev, const RayState& cur,
     if (!(r >= disk.inner_radius && r <= disk.outer_radius)) return false;
 
     hit = candidate;
+    // Estimate the ray tangent at the same point as the position. This still
+    // points from the camera into the scene, not in the light's travel direction.
+    if (hit_tangent) *hit_tangent = prev.v + (cur.v - prev.v) * t;
     return true;
 }
 
@@ -84,13 +90,65 @@ inline Color blackbody_color(double kelvin) {
     return {linear(red), linear(green), linear(blue)};
 }
 
-inline Color shade_disk(const Vec3& hit, const DiskParams& disk = DiskParams{}) {
+// Gravity's frequency shift from the disk to a stationary camera.
+// Both radii must be outside the horizon (r > 1). Disk motion is separate.
+inline double gravitational_redshift(double emission_radius, double camera_radius) {
+    const double at_disk = 1.0 - 1.0 / emission_radius;
+    const double at_camera = 1.0 - 1.0 / camera_radius;
+    return std::sqrt(at_disk / at_camera);
+}
+
+// The disk rotates counterclockwise when viewed from +z. Speed is measured
+// by a nearby stationary observer, in units where the speed of light is 1.
+// For a circular Schwarzschild orbit: speed = 1 / sqrt(2 * (r - 1)).
+// Our disk starts at r = 3, so these are stable circular orbits.
+inline Vec3 disk_velocity(const Vec3& hit) {
+    const double r = std::hypot(hit.x, hit.y);
+    const double speed = 1.0 / std::sqrt(2.0 * (r - 1.0));
+    const Vec3 tangent{-hit.y / r, hit.x / r, 0.0};
+    return tangent * speed;
+}
+
+inline double disk_doppler_factor(const Vec3& hit, const Vec3& hit_tangent) {
+    const double r = length(hit);
+    const Vec3 radial = hit / r;
+
+    // Undo the camera's local-to-coordinate correction at the hit point.
+    // Local radial distances are longer by 1/sqrt(1 - 1/r).
+    const double radial_part = dot(hit_tangent, radial);
+    const Vec3 sideways = hit_tangent - radial * radial_part;
+    const Vec3 local_tangent = sideways +
+        radial * (radial_part / std::sqrt(1.0 - 1.0 / r));
+
+    // We trace backwards. Flip the tangent to get the actual light direction
+    // leaving the disk toward the camera along the curved path.
+    const Vec3 photon_direction = -normalize(local_tangent);
+    const Vec3 velocity = disk_velocity(hit);
+    const double speed_squared = dot(velocity, velocity);
+    const double gamma = 1.0 / std::sqrt(1.0 - speed_squared);
+    return 1.0 / (gamma * (1.0 - dot(velocity, photon_direction)));
+}
+
+inline Color shade_disk(const Vec3& hit, const DiskParams& disk, double camera_radius,
+                        const Vec3& hit_tangent) {
     if (disk.shading == DiskShading::Stripes) return shade_disk_stripes(hit);
-    const double temperature = disk_temperature(std::hypot(hit.x, hit.y), disk);
-    if (temperature <= 0.0 || disk.peak_temperature <= 0.0) return {};
-    // Relative T^4 emission makes the inner region bright and the outer disk
-    // dimmer. Multiplying the approximate RGB hue by this is a display model,
-    // not an integration of visible spectral radiance.
-    const double relative_temperature = temperature / disk.peak_temperature;
-    return blackbody_color(temperature) * float(std::pow(relative_temperature, 4.0));
+    const double radius = std::hypot(hit.x, hit.y);
+    const double emitted_temperature = disk_temperature(radius, disk);
+    if (emitted_temperature <= 0.0 || disk.peak_temperature <= 0.0) return {};
+
+    double observed_temperature = emitted_temperature;
+    if (disk.redshift) {
+        const double g = gravitational_redshift(radius, camera_radius);
+        observed_temperature *= g;
+    }
+    if (disk.doppler) {
+        const double doppler_factor = disk_doppler_factor(hit, hit_tangent);
+        observed_temperature *= doppler_factor;
+    }
+
+    // Use the shifted temperature for both color and brightness. Since we
+    // raise it to the fourth power here, don't apply either factor^4 again.
+    // This keeps our existing approximate RGB shading, not a spectral model.
+    const double relative_temperature = observed_temperature / disk.peak_temperature;
+    return blackbody_color(observed_temperature) * float(std::pow(relative_temperature, 4.0));
 }
